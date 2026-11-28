@@ -1,6 +1,6 @@
 # 🛠️ KomicTranslate3 — Fork Feature Guide (English)
 
-> 🍴 **KomicTranslate3** is a community fork of [ogkalu2/comic-translate](https://github.com/ogkalu2/comic-translate), based on upstream v3.0.3 (commit `8977b91`).
+> 🍴 **KomicTranslate3** is a community fork of [ogkalu2/comic-translate](https://github.com/ogkalu2/comic-translate), based on upstream **v2.8.9** (commit `8977b91`). The build scripts currently brand the distributables as `3.0.3`.
 >
 > 🎯 **Goal:** make the OCR → translation → rendering pipeline faster, cheaper and easier to correct — including a browser-driven route that needs **no API key**.
 >
