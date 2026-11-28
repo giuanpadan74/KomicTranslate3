@@ -111,6 +111,10 @@ Per ciascun runner:
 > girano su Mac Intel e viceversa: usa il DMG corrispondente alla tua CPU.
 > I percorsi `datas` dello `.spec` sono assoluti (risolti da `ROOT`) perché
 > PyInstaller li interpreta relativamente alla cartella `installer/`.
+> Nella build Intel `PhotoshopAPI` viene escluso: le versioni ≥0.9.1 hanno
+> solo wheel macOS arm64, e il supporto PSD è opzionale
+> (`app/controllers/psd_support.py`). Gli altri motori di inferenza hanno
+> wheel x86_64.
 
 ### Variante locale (su un Mac)
 ```bash
