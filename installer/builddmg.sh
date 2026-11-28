@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # Crea il .dmg di KomicTranslate3 dal .app generato da PyInstaller.
-# Uso: ./installer/builddmg.sh [versione]
+# Uso: ./installer/builddmg.sh [versione] [suffisso-architettura]
+# Es.:  ./installer/builddmg.sh 2.8.9 -intel  ->  kt-2.8.9-mac-intel.dmg
 # Richiede macOS. Usa create-dmg (brew) se presente, altrimenti hdiutil (stdlib).
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
 VERSION="${1:-2.8.9}"
+SUFFIX="${2:-}"
 APP="dist/Comic Translate.app"
-DMG="dist/kt-${VERSION}-mac.dmg"
+DMG="dist/kt-${VERSION}-mac${SUFFIX}.dmg"
 
 if [ ! -d "$APP" ]; then
     echo "ERRORE: $APP non trovato. Esegui prima: pyinstaller installer/ct-mac.spec" >&2
