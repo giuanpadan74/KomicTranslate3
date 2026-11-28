@@ -241,7 +241,7 @@ All new actions respect text-edit focus and require an active workspace.
 ## 🚀 12. Getting started
 
 ```bash
-git clone https://github.com/<your-account>/comic-translate.git
+git clone https://github.com/giuanpadan74/KomicTranslate3.git
 cd comic-translate
 uv init --python 3.12
 uv add -r requirements.txt --compile-bytecode

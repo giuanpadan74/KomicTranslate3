@@ -241,7 +241,7 @@ Tutte le nuove azioni rispettano il focus dei campi di testo e richiedono un'are
 ## 🚀 12. Come iniziare
 
 ```bash
-git clone https://github.com/<tuo-account>/comic-translate.git
+git clone https://github.com/giuanpadan74/KomicTranslate3.git
 cd comic-translate
 uv init --python 3.12
 uv add -r requirements.txt --compile-bytecode

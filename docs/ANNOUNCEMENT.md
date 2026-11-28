@@ -4,7 +4,7 @@ Publish **one** post in the upstream repository:
 👉 <https://github.com/ogkalu2/comic-translate/discussions> → **New discussion** → category **Show and tell**
 (fallback: **General** if "Show and tell" is unavailable).
 
-> 🤝 Please keep it to a single post — no duplicate issues, no mass mentions. Credit the upstream project, be honest about what is a fork, and invite constructive feedback. Replace `<your-account>` with your GitHub username before posting.
+> 🤝 Please keep it to a single post — no duplicate issues, no mass mentions. Credit the upstream project, be honest about what is a fork, and invite constructive feedback. URLs already point to `giuanpadan74/KomicTranslate3`.
 
 ---
 
@@ -16,7 +16,7 @@ Publish **one** post in the upstream repository:
 
 Hi everyone 👋,
 
-I've been using Comic Translate and ended up building a personal fork to make OCR and translation less costly and easier to correct. I'd like to share it with the community: **[KomicTranslate3](https://github.com/<your-account>/comic-translate)** 🍴
+I've been using Comic Translate and ended up building a personal fork to make OCR and translation less costly and easier to correct. I'd like to share it with the community: **[KomicTranslate3](https://github.com/giuanpadan74/KomicTranslate3)** 🍴
 
 It is based on upstream v3.0.3 (commit `8977b91`) and it is **not** a replacement for the original project — huge thanks to @ogkalu2 and all contributors for the excellent base 🙏.
 
@@ -30,7 +30,7 @@ It is based on upstream v3.0.3 (commit `8977b91`) and it is **not** a replacemen
 - 🔍 **Detect All / Translate All**, cumulative 🥇 gold-border progress, a 🕘 in-app History viewer, draggable sidebar sections and 👁️ view toggles (hide text, original overlay, numbered markers).
 - 📦 Ready-made **Windows setup .exe** and **macOS .dmg** via GitHub Actions, 🇮🇹 expanded Italian localization and a new icon set.
 
-Full details: [🇬🇧 feature guide](https://github.com/<your-account>/comic-translate/blob/main/docs/FORK_EN.md) · [🇮🇹 guida italiana](https://github.com/<your-account>/comic-translate/blob/main/docs/FORK_IT.md) · [BUILD.md](https://github.com/<your-account>/comic-translate/blob/main/BUILD.md).
+Full details: [🇬🇧 feature guide](https://github.com/giuanpadan74/KomicTranslate3/blob/main/docs/FORK_EN.md) · [🇮🇹 guida italiana](https://github.com/giuanpadan74/KomicTranslate3/blob/main/docs/FORK_IT.md) · [BUILD.md](https://github.com/giuanpadan74/KomicTranslate3/blob/main/BUILD.md).
 
 I'm sharing this as a **Show and tell**: feedback, bug reports and ideas are very welcome. If any of these features would be useful upstream, I'm happy to discuss isolating them into pull requests.
 
@@ -46,7 +46,7 @@ Thanks for reading! 🙌
 
 Ciao a tutti 👋,
 
-Usando Comic Translate ho creato un fork personale per rendere OCR e traduzione meno onerosi e più facili da correggere. Lo condivido con la community: **[KomicTranslate3](https://github.com/<your-account>/comic-translate)** 🍴
+Usando Comic Translate ho creato un fork personale per rendere OCR e traduzione meno onerosi e più facili da correggere. Lo condivido con la community: **[KomicTranslate3](https://github.com/giuanpadan74/KomicTranslate3)** 🍴
 
 È basato sulla versione upstream v3.0.3 (commit `8977b91`) e **non** sostituisce il progetto originale — un grande grazie a @ogkalu2 e a tutti i contributori per l'ottima base 🙏.
 
@@ -60,7 +60,7 @@ Usando Comic Translate ho creato un fork personale per rendere OCR e traduzione 
 - 🔍 **Rileva tutto / Traduci tutto**, progresso con 🥇 bordi dorati cumulativi, visualizzatore 🕘 History integrato, sezioni della barra laterale trascinabili e 👁️ toggle di vista (nascondi testo, overlay originale, marcatori numerati).
 - 📦 Installer **Windows .exe** e **macOS .dmg** pronti tramite GitHub Actions, 🇮🇹 localizzazione italiana ampliata e nuovo set di icone.
 
-Dettagli completi: [🇬🇧 feature guide](https://github.com/<your-account>/comic-translate/blob/main/docs/FORK_EN.md) · [🇮🇹 guida italiana](https://github.com/<your-account>/comic-translate/blob/main/docs/FORK_IT.md) · [BUILD.md](https://github.com/<your-account>/comic-translate/blob/main/BUILD.md).
+Dettagli completi: [🇬🇧 feature guide](https://github.com/giuanpadan74/KomicTranslate3/blob/main/docs/FORK_EN.md) · [🇮🇹 guida italiana](https://github.com/giuanpadan74/KomicTranslate3/blob/main/docs/FORK_IT.md) · [BUILD.md](https://github.com/giuanpadan74/KomicTranslate3/blob/main/BUILD.md).
 
 Lo pubblico come **Show and tell**: feedback, bug report e idee sono benvenuti. Se alcune funzionalità fossero utili all'upstream, sono felice di discutere come isolarle in pull request.
 
@@ -71,7 +71,7 @@ Grazie per la lettura! 🙌
 ## ▶️ Pubblicazione con gh (dopo il login)
 
 ```powershell
-# Sostituisci <account> con il tuo username (es. giuanpadan74)
+# URL già aggiornati a giuanpadan74/KomicTranslate3
 $body = Get-Content docs\ANNOUNCEMENT.md -Raw
 # Copia manualmente il titolo e il corpo della sezione 🇬🇧 nella pagina:
 # https://github.com/ogkalu2/comic-translate/discussions/new?category=show-and-tell
