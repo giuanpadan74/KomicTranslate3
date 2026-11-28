@@ -16,10 +16,12 @@ APP_NAME = "Comic Translate"
 ICON_ICO = os.path.join(ROOT, "resources", "icons", "icon.ico")
 ICON_ICNS = os.path.join(ROOT, "resources", "icons", "icon.icns")
 
+# PyInstaller risolve i percorsi relativi dei datas rispetto alla cartella
+# del .spec (installer/), quindi qui servono percorsi assoluti basati su ROOT.
 datas = [
-    ("resources", "resources"),
-    ("app/ui/dayu_widgets", "app/ui/dayu_widgets"),
-    ("imkit", "imkit"),
+    (os.path.join(ROOT, "resources"), "resources"),
+    (os.path.join(ROOT, "app", "ui", "dayu_widgets"), os.path.join("app", "ui", "dayu_widgets")),
+    (os.path.join(ROOT, "imkit"), "imkit"),
 ]
 
 hiddenimports = [
