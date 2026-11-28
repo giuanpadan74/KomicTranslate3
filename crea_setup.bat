@@ -4,7 +4,7 @@ REM  KomicTranslate3 - Crea il distribuibile Windows in un colpo solo
 REM
 REM  Uso:  crea_setup.bat [percorso_backup.zip]
 REM  Senza argomenti: crea il backup (Backups\KomicTranslate3_DATA_ORA.zip)
-REM  e poi compila dist\ct-3.0.3-win-setup.exe con dentro il backup.
+REM  e poi compila dist\kt-2.8.9-win-setup.exe con dentro il backup.
 REM  Con un .zip esistente: salta il backup e compila solo l'exe.
 REM
 REM  Sul nuovo PC basta il singolo exe: guida, Python 3.12 automatico

@@ -1,16 +1,16 @@
 # Build & Distribuzione — KomicTranslate3
 
-Come costruire i due distribuibili come quelli di
-`ogkalu2/comic-translate` v3.0.3:
+Come costruire i due distribuibili di KomicTranslate3, basata su
+`ogkalu2/comic-translate` v2.8.9:
 
 | File | Piattaforma | Cosa contiene |
 |------|-------------|----------------|
-| `ct-3.0.3-win-setup.exe` | Windows | **Installer guidato**: scarica Python se manca, crea `venv`, installa `requirements.txt`, verifica l'ambiente. |
-| `kt-3.0.3-mac.dmg` | macOS | **App bundle** PyInstaller (`.app`) dentro un DMG, trascinabile in `/Applications`. |
+| `kt-2.8.9-win-setup.exe` | Windows | **Installer guidato**: scarica Python se manca, crea `venv`, installa `requirements.txt`, verifica l'ambiente. |
+| `kt-2.8.9-mac.dmg` | macOS | **App bundle** PyInstaller (`.app`) dentro un DMG, trascinabile in `/Applications`. |
 
 > Nota: il `.exe` Windows è un *setup* (come nell'originale KomicTranslate),
 > mentre il `.dmg` macOS è un'app autonoma (come nel repo upstream). Sono i
-> due formati che si vedono nei release assets di v3.0.3.
+> due formati che si vedono nei release assets di v2.8.9.
 
 ---
 
@@ -24,7 +24,7 @@ Entrambi usano **PyInstaller**, ma con strategie diverse per piattaforma:
    ├─ avvia.exe (launcher splash)     ├─ pyinstaller installer/ct-mac.spec
    ├─ backup.zip (sorgenti)           │     -> dist/Comic Translate.app
    └─ installer_exe.py + payload      └─ installer/builddmg.sh
-        -> ct-3.0.3-win-setup.exe           -> kt-3.0.3-mac.dmg
+        -> kt-2.8.9-win-setup.exe           -> kt-2.8.9-mac.dmg
 ```
 
 ---
@@ -93,7 +93,7 @@ semplice è il workflow già pronto:
 3. Rigenera le icone da `KT3.webp` (`installer/make_icons.py`).
 4. `pyinstaller installer/ct-mac.spec` → `dist/Comic Translate.app`
    (con `MACOSX_DEPLOYMENT_TARGET=12.0`).
-5. `installer/builddmg.sh 3.0.3` → `dist/kt-3.0.3-mac.dmg`.
+5. `installer/builddmg.sh 2.8.9` → `dist/kt-2.8.9-mac.dmg`.
 6. Upload dell'artefatto `KomicTranslate3-macOS`.
 
 ### Variante locale (su un Mac)
@@ -101,7 +101,7 @@ semplice è il workflow già pronto:
 python -m pip install -r requirements.txt pyinstaller
 python installer/make_icons.py
 pyinstaller installer/ct-mac.spec
-chmod +x installer/builddmg.sh && ./installer/builddmg.sh 3.0.3
+chmod +x installer/builddmg.sh && ./installer/builddmg.sh 2.8.9
 ```
 
 `builddmg.sh` usa `create-dmg` se disponibile, altrimenti ripiega su

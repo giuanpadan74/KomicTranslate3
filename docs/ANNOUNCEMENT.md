@@ -18,7 +18,7 @@ Hi everyone 👋,
 
 I've been using Comic Translate and ended up building a personal fork to make OCR and translation less costly and easier to correct. I'd like to share it with the community: **[KomicTranslate3](https://github.com/giuanpadan74/KomicTranslate3)** 🍴
 
-It is based on upstream v2.8.9 (commit `8977b91`) — the distributables are currently branded `3.0.3` by the fork's build scripts — and it is **not** a replacement for the original project. Huge thanks to @ogkalu2 and all contributors for the excellent base 🙏.
+It is based on upstream v2.8.9 (commit `8977b91`) and it is **not** a replacement for the original project — huge thanks to @ogkalu2 and all contributors for the excellent base 🙏.
 
 **What the fork adds**
 
@@ -48,7 +48,7 @@ Ciao a tutti 👋,
 
 Usando Comic Translate ho creato un fork personale per rendere OCR e traduzione meno onerosi e più facili da correggere. Lo condivido con la community: **[KomicTranslate3](https://github.com/giuanpadan74/KomicTranslate3)** 🍴
 
-È basato sulla versione upstream v2.8.9 (commit `8977b91`) — gli script di build etichettano i distribuibili come `3.0.3` — e **non** sostituisce il progetto originale. Un grande grazie a @ogkalu2 e a tutti i contributori per l'ottima base 🙏.
+È basato sulla versione upstream v2.8.9 (commit `8977b91`) e **non** sostituisce il progetto originale — un grande grazie a @ogkalu2 e a tutti i contributori per l'ottima base 🙏.
 
 **Cosa aggiunge il fork**
 

@@ -40,12 +40,12 @@ jobs:
       - name: Build DMG
         run: |
           chmod +x installer/builddmg.sh
-          ./installer/builddmg.sh 3.0.3
+          ./installer/builddmg.sh 2.8.9
 
       - name: Upload DMG artifact
         uses: actions/upload-artifact@v6
         with:
           name: KomicTranslate3-macOS
-          path: dist/kt-3.0.3-mac.dmg
+          path: dist/kt-2.8.9-mac.dmg
           if-no-files-found: error
           retention-days: 30

@@ -98,8 +98,8 @@ app = BUNDLE(
     info_plist={
         "CFBundleName": APP_NAME,
         "CFBundleDisplayName": APP_NAME,
-        "CFBundleShortVersionString": "3.0.3",
-        "CFBundleVersion": "3.0.3",
+        "CFBundleShortVersionString": "2.8.9",
+        "CFBundleVersion": "2.8.9",
         "NSHighResolutionCapable": True,
         "LSMinimumSystemVersion": "12.0",
     },

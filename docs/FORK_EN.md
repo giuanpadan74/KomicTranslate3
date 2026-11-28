@@ -1,6 +1,6 @@
 # 🛠️ KomicTranslate3 — Fork Feature Guide (English)
 
-> 🍴 **KomicTranslate3** is a community fork of [ogkalu2/comic-translate](https://github.com/ogkalu2/comic-translate), based on upstream **v2.8.9** (commit `8977b91`). The build scripts currently brand the distributables as `3.0.3`.
+> 🍴 **KomicTranslate3** is a community fork of [ogkalu2/comic-translate](https://github.com/ogkalu2/comic-translate), based on upstream **v2.8.9** (commit `8977b91`). Distributables carry the same version number.
 >
 > 🎯 **Goal:** make the OCR → translation → rendering pipeline faster, cheaper and easier to correct — including a browser-driven route that needs **no API key**.
 >
@@ -201,7 +201,7 @@ All new actions respect text-edit focus and require an active workspace.
 ## 📦 8. Builds, installers & CI
 
 * 🪟 **Windows** — `crea_setup.bat` builds `dist/KomicTranslate3_<date>.exe`: a guided installer (KT3 splash) that downloads Python if missing, creates the venv, installs `requirements.txt`, verifies imports and creates `avvia.exe`. `avvia.bat` is a lightweight source launcher.
-* 🍎 **macOS** — `.github/workflows/build-macos-dmg.yml` (also on `v*` tags) builds `dist/kt-3.0.3-mac.dmg` via `installer/ct-mac.spec` + `builddmg.sh` (`create-dmg` or native `hdiutil`). Bundle id `com.komictranslate.kt3`, macOS 12+.
+* 🍎 **macOS** — `.github/workflows/build-macos-dmg.yml` (also on `v*` tags) builds `dist/kt-2.8.9-mac.dmg` via `installer/ct-mac.spec` + `builddmg.sh` (`create-dmg` or native `hdiutil`). Bundle id `com.komictranslate.kt3`, macOS 12+.
 * ☁️ **CI** — new `.github/workflows/build-windows.yml` produces the same installer in the cloud; artifacts `KomicTranslate3-Windows` / `KomicTranslate3-macOS`.
 * 🎨 **Branding** — new KT3 shield (`KT3.webp`) generates all `.ico`, `.icns` and splash images via `installer/make_icons.py`.
 * 📖 **BUILD.md** (Italian) documents the full release procedure. Build artifacts (`dist/`, `Backups/`, `avvia.exe`, dated `.spec`) are git-ignored.

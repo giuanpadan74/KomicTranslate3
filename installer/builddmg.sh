@@ -5,7 +5,7 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/.."
-VERSION="${1:-3.0.3}"
+VERSION="${1:-2.8.9}"
 APP="dist/Comic Translate.app"
 DMG="dist/kt-${VERSION}-mac.dmg"
 
