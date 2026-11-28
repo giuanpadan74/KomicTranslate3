@@ -79,6 +79,7 @@ class NavRailMixin:
         self.save_browser.set_file_types(save_file_types)
         self.save_browser.set_dayu_svg("save.svg")
         self.save_browser.setToolTip(self.tr("Save Currently Loaded Image"))
+        self.save_browser.set_use_current_image_name(True)
 
         self.save_project_button = MToolButton()
         self.save_project_button.set_dayu_svg("fluent--save-16-regular.svg")
@@ -145,10 +146,22 @@ class NavRailMixin:
                 "clicked": self.show_main_page,
             },
             {
+                "svg": "info_line.svg",
+                "checkable": False,
+                "tooltip": self.tr("Scheda fumetto"),
+                "clicked": self.open_comic_info_dialog,
+            },
+            {
                 "svg": "settings.svg",
                 "checkable": True,
                 "tooltip": self.tr("Settings"),
                 "clicked": self.show_settings_page,
+            },
+            {
+                "svg": "history_icon.svg",
+                "checkable": False,
+                "tooltip": self.tr("History"),
+                "clicked": self.show_history_page,
             },
         ]
         nav_tool_group.set_button_list(nav_tools)
@@ -156,7 +169,9 @@ class NavRailMixin:
         self.nav_tool_group = nav_tool_group
         self.startup_nav_button = nav_buttons[0]
         self.home_nav_button = nav_buttons[1]
-        self.settings_nav_button = nav_buttons[2]
+        self.comic_info_nav_button = nav_buttons[2]
+        self.settings_nav_button = nav_buttons[3]
+        self.history_nav_button = nav_buttons[4]
         self.startup_nav_button.setChecked(True)
 
         self.search_sidebar_button = MToolButton()
@@ -189,16 +204,53 @@ class NavRailMixin:
         )
         self.insert_button.clicked.connect(self.insert_browser_button.clicked)
 
-        nav_rail_layout.addWidget(self.new_project_button)
-        nav_rail_layout.addWidget(self.tool_browser)
-        nav_rail_layout.addWidget(self.insert_button)
-        nav_rail_layout.addWidget(self.save_project_button)
-        nav_rail_layout.addWidget(self.save_as_project_button)
-        nav_rail_layout.addWidget(self.save_browser)
-        nav_rail_layout.addWidget(self.save_all_button)
-        nav_rail_layout.addWidget(nav_divider)
-        nav_rail_layout.addWidget(self.search_sidebar_button)
-        nav_rail_layout.addWidget(nav_tool_group)
+        nav_rail_layout.addWidget(self.new_project_button, alignment=QtCore.Qt.AlignCenter)
+        nav_rail_layout.addWidget(self.tool_browser, alignment=QtCore.Qt.AlignCenter)
+        nav_rail_layout.addWidget(self.insert_button, alignment=QtCore.Qt.AlignCenter)
+        nav_rail_layout.addWidget(self.save_project_button, alignment=QtCore.Qt.AlignCenter)
+        nav_rail_layout.addWidget(self.save_as_project_button, alignment=QtCore.Qt.AlignCenter)
+        nav_rail_layout.addWidget(self.save_browser, alignment=QtCore.Qt.AlignCenter)
+        nav_rail_layout.addWidget(self.save_all_button, alignment=QtCore.Qt.AlignCenter)
+        nav_rail_layout.addWidget(nav_divider, alignment=QtCore.Qt.AlignCenter)
+        nav_rail_layout.addWidget(self.search_sidebar_button, alignment=QtCore.Qt.AlignCenter)
+        nav_rail_layout.addWidget(nav_tool_group, alignment=QtCore.Qt.AlignCenter)
+
+        # Sezione Navigazione Immagine (come in komictranslate)
+        nav_rail_layout.addSpacing(10)
+        nav_img_divider = MDivider()
+        nav_img_divider.setFixedWidth(30)
+        nav_rail_layout.addWidget(nav_img_divider, alignment=QtCore.Qt.AlignCenter)
+        nav_rail_layout.addSpacing(10)
+
+        self.fit_width_button = self.create_tool_button(svg="fit-width-max.svg")
+        self.fit_width_button.setToolTip(self.tr("Adatta immagine alla massima larghezza possibile"))
+        self.fit_width_button.clicked.connect(self.image_viewer.fit_to_width)
+
+        self.fit_height_button = self.create_tool_button(svg="fit-height-max.svg")
+        self.fit_height_button.setToolTip(self.tr("Adatta immagine alla massima altezza possibile"))
+        self.fit_height_button.clicked.connect(self.image_viewer.fit_to_height)
+
+        self.scroll_up_button = self.create_tool_button(svg="up_fill.svg")
+        self.scroll_up_button.setToolTip(self.tr("Scorri immagine su"))
+        self.scroll_up_button.clicked.connect(self.image_viewer.scroll_up)
+
+        self.scroll_down_button = self.create_tool_button(svg="down_fill.svg")
+        self.scroll_down_button.setToolTip(self.tr("Scorri immagine giù"))
+        self.scroll_down_button.clicked.connect(self.image_viewer.scroll_down)
+
+        # Sposta Immagine (mano aperta): strumento di pan, condiviso con gli
+        # altri tool tramite `tool_buttons` per l'esclusivita'.
+        self.pan_button = self.create_tool_button(svg="pan_tool.svg", checkable=True)
+        self.pan_button.setToolTip(self.tr("Pan Image"))
+        self.pan_button.clicked.connect(self.toggle_pan_tool)
+        self.tool_buttons["pan"] = self.pan_button
+
+        nav_rail_layout.addWidget(self.fit_width_button, alignment=QtCore.Qt.AlignCenter)
+        nav_rail_layout.addWidget(self.fit_height_button, alignment=QtCore.Qt.AlignCenter)
+        nav_rail_layout.addWidget(self.scroll_up_button, alignment=QtCore.Qt.AlignCenter)
+        nav_rail_layout.addWidget(self.scroll_down_button, alignment=QtCore.Qt.AlignCenter)
+        nav_rail_layout.addWidget(self.pan_button, alignment=QtCore.Qt.AlignCenter)
+
         nav_rail_layout.addStretch()
         nav_rail_layout.setContentsMargins(0, 0, 0, 0)
 

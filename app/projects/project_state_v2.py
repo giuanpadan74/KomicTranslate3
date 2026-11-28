@@ -395,6 +395,7 @@ def save_state_to_proj_file_v2(comic_translate: "ComicTranslate", file_name: str
         "webtoon_mode": comic_translate.webtoon_mode,
         "webtoon_view_state": comic_translate.image_viewer.webtoon_view_state,
         "unique_images": ensure_string_keys(unique_images),
+        "comic_info": dict(getattr(comic_translate, "comic_info", None) or {}),
     }
     manifest_blob = msgpack.packb(manifest, default=encoder.encode, use_bin_type=True)
 
@@ -558,6 +559,7 @@ def _materialize_from_manifest_and_pages(
     comic_translate.curr_img_idx = manifest.get("current_image_index", 0)
     comic_translate.webtoon_mode = manifest.get("webtoon_mode", False)
     comic_translate.image_viewer.webtoon_view_state = manifest.get("webtoon_view_state", {})
+    comic_translate.comic_info = dict(manifest.get("comic_info") or {})
 
     original_image_files = manifest.get("original_image_files", [])
     comic_translate.image_files = [original_to_temp.get(file, file) for file in original_image_files]
@@ -694,6 +696,7 @@ def _load_from_legacy_state_blob(
         "webtoon_mode": state.get("webtoon_mode", False),
         "webtoon_view_state": state.get("webtoon_view_state", {}),
         "unique_images": state.get("unique_images", {}),
+        "comic_info": state.get("comic_info", {}),
     }
 
     return _materialize_from_manifest_and_pages(comic_translate, file_name, manifest, page_rows)

@@ -1,0 +1,44 @@
+Dopo aver testato il progetto originale 'Comic Translate' di Ogkalu2
+https://github.com/ogkalu2/comic-translate/
+nasce l'esigenza di personalizzare il progetto per rendere le operazioni di OCR e traduzione meno onerose.
+
+(modifiche in ordine inverso)
+
+prossime implementazioni:
+- lo strumento disegna una casella di testo non ha la stessa funzionalità di Rileva, FIX IT
+- scelta sotto "Riconosci" Traduci ecc. min font max font ecc.   non so se rimetterli ...
+
+28 novembre 2026
+- aggiunti strumenti Painting
+- aggiunti strumenti Canvas
+- nuovi Marcatori
+- risolto il problema di " in Riconosci
+- centratura automatica del testo a fine renderint
+- pulsante centratura manuale
+- lo strumento tastiera ora usa le impostazioni dei caratteri ecc.
+- aggiunto La Traduzione per una traduzione a tavolino...
+- aggiunta la funzione Scheda Fumetto per edit comicsinfo.xml
+- pulsanti barra superiore in barra laterale destra (opzionale)
+- le aree sezioni sono riordinabili, non fisse
+
+27 novembre 2026
+- pulsante Marcatori: evidenzia le caselle rilevate (bordo giallo)
+- pulsante Tastiera per caselle di testo libere sopra l'immagine
+- incolla nel TARGET: testo sempre bianco in tema scuro (fix v2 riportato)
+- bordatura cumulativa dei pulsanti manuali a operazione completata (come v2)
+- selezione multipla con un tasto; cambio attributi font su tutti
+- fix crash Traduci tutto dopo JSON Gemini (QObject temporanei distrutti cross-thread)
+- salvataggio multiplo jpg/png: nome originale e scelta pagina corrente/tutte
+- un-passaggio
+- pulsante ↵ (togli gli a capo dal campo TARGET) dopo Sottolineato
+- GVB completo nella barra laterale destra
+- implementati i tasti Nascondi testo e Originale
+- caselle evidenziate al posto dei vecchi marcatori
+
+26 novembre 2026
+- aggiunto pulsante History nella barra laterale sinistra: mostra questo file,
+  reso editabile solo con password
+- aggiunto Gemini Browser in Riconosci e Segmenta 
+- Rileva Tutto e traduci tutto
+
+That's all folks!!

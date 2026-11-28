@@ -8,6 +8,7 @@ from modules.inpainting.aot import AOT
 from modules.inpainting.schema import Config
 from app.ui.messages import Messages
 from app.ui.settings.settings_page import SettingsPage
+from modules.browser_sites import is_browser_site, resolve_key
 
 if TYPE_CHECKING:
     from controller import ComicTranslate
@@ -47,10 +48,12 @@ def validate_ocr(main: ComicTranslate):
         Messages.show_missing_tool_error(main, QCoreApplication.translate("Messages", "Text Recognition model"))
         return False
     
-    if not settings_page.is_logged_in():
+    # I siti browser (es. Gemini browser) non usano API key ne' account
+    # dell'app: l'autenticazione avviene nella finestra del browser.
+    if not is_browser_site(resolve_key(ocr_tool)) and not settings_page.is_logged_in():
         Messages.show_not_logged_in_error(main)
         return False
-        
+
     return True
 
 
@@ -66,7 +69,8 @@ def validate_translator(main: ComicTranslate, target_lang: str):
         Messages.show_missing_tool_error(main, QCoreApplication.translate("Messages", "Translator"))
         return False
 
-    if not settings_page.is_logged_in():
+    # I siti browser non richiedono login nell'app (vedi validate_ocr).
+    if not is_browser_site(resolve_key(translator_tool)) and not settings_page.is_logged_in():
         Messages.show_not_logged_in_error(main)
         return False
 

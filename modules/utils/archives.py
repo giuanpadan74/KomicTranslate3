@@ -428,14 +428,22 @@ def extract_archive(file_path: str, extract_to: str):
 
     return image_paths
 
-def make_cbz(input_dir, output_path='', output_dir='', output_base_name='', save_as_ext='.cbz'):
+def make_cbz(input_dir, output_path='', output_dir='', output_base_name='', save_as_ext='.cbz', comic_info_xml=None):
     if not output_path:
         output_path = os.path.join(output_dir, f"{output_base_name}_translated{save_as_ext}")
-    
+
+    # ComicRack/Anansi: il sidecar va dentro l'archivio (CBZ/ZIP).
+    info_path = None
+    if comic_info_xml:
+        info_path = os.path.join(input_dir, "ComicInfo.xml")
+        with open(info_path, "w", encoding="utf-8") as fh:
+            fh.write(comic_info_xml if isinstance(comic_info_xml, str) else str(comic_info_xml))
+
     with zipfile.ZipFile(output_path, 'w') as archive:
         for root, dirs, files in os.walk(input_dir):
             for file in files:
-                if is_image_file(file):
+                is_info = info_path is not None and os.path.join(root, file) == info_path
+                if is_image_file(file) or is_info:
                     file_path = os.path.join(root, file)
                     archive.write(file_path, arcname=os.path.relpath(file_path, input_dir))
 
@@ -493,7 +501,7 @@ def make_pdf(input_dir, output_path="", output_dir="", output_base_name=""):
     finally:
         pdf.close()
 
-def make(input_dir, output_path="", save_as_ext="", output_dir="", output_base_name=""):
+def make(input_dir, output_path="", save_as_ext="", output_dir="", output_base_name="", comic_info_xml=None):
     if not output_path and (not output_dir or not output_base_name):
         raise ValueError("Either output_path or both output_dir and output_base_name must be provided")
     
@@ -501,7 +509,8 @@ def make(input_dir, output_path="", save_as_ext="", output_dir="", output_base_n
         save_as_ext = os.path.splitext(output_path)[1]
 
     if save_as_ext in ['.cbz', '.zip']:
-        make_cbz(input_dir, output_path, output_dir, output_base_name, save_as_ext)
+        make_cbz(input_dir, output_path, output_dir, output_base_name, save_as_ext,
+                 comic_info_xml=comic_info_xml)
     elif save_as_ext == '.cb7':
         make_cb7(input_dir, output_path, output_dir, output_base_name)
     elif save_as_ext == '.pdf':

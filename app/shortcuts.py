@@ -56,6 +56,42 @@ SHORTCUT_DEFINITIONS: tuple[ShortcutDefinition, ...] = (
         description=QT_TRANSLATE_NOOP("ShortcutDefinitions", "Toggle brush stroke drawing on or off."),
         default="Ctrl+D",
     ),
+    ShortcutDefinition(
+        id="svg_tool",
+        label=QT_TRANSLATE_NOOP("ShortcutDefinitions", "Insert SVG Shape"),
+        description=QT_TRANSLATE_NOOP("ShortcutDefinitions", "Activate the SVG insertion tool."),
+        default="S",
+    ),
+    ShortcutDefinition(
+        id="delete_shape",
+        label=QT_TRANSLATE_NOOP("ShortcutDefinitions", "Delete Shape"),
+        description=QT_TRANSLATE_NOOP("ShortcutDefinitions", "Delete the selected SVG shape."),
+        default="Shift+Delete",
+    ),
+    ShortcutDefinition(
+        id="bring_shape_front",
+        label=QT_TRANSLATE_NOOP("ShortcutDefinitions", "Bring Shape to Front"),
+        description=QT_TRANSLATE_NOOP("ShortcutDefinitions", "Raise the selected SVG shape."),
+        default="Ctrl+F",
+    ),
+    ShortcutDefinition(
+        id="send_shape_back",
+        label=QT_TRANSLATE_NOOP("ShortcutDefinitions", "Send Shape to Back"),
+        description=QT_TRANSLATE_NOOP("ShortcutDefinitions", "Lower the selected SVG shape."),
+        default="Ctrl+B",
+    ),
+    ShortcutDefinition(
+        id="center_text",
+        label=QT_TRANSLATE_NOOP("ShortcutDefinitions", "Center Text"),
+        description=QT_TRANSLATE_NOOP("ShortcutDefinitions", "Center all text boxes on their balloons."),
+        default="Ctrl+Shift+C",
+    ),
+    ShortcutDefinition(
+        id="comic_info",
+        label=QT_TRANSLATE_NOOP("ShortcutDefinitions", "Comic Info Card"),
+        description=QT_TRANSLATE_NOOP("ShortcutDefinitions", "Open the comic info card (ComicInfo.xml)."),
+        default="Ctrl+I",
+    ),
 )
 
 

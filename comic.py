@@ -63,7 +63,10 @@ def _try_forward_to_existing_instance(server_name: str, project_file: str | None
     socket.flush()
     socket.waitForBytesWritten(500)
     socket.disconnectFromServer()
-    socket.waitForDisconnected(200)
+    # Il server puo' chiudere la connessione prima di questa chiamata: in
+    # UnconnectedState waitForDisconnected() genera un warning Qt.
+    if socket.state() != QLocalSocket.LocalSocketState.UnconnectedState:
+        socket.waitForDisconnected(200)
     return True
 
 

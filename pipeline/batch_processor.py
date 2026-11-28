@@ -18,12 +18,19 @@ from modules.translation.processor import Translator
 from modules.utils.textblock import sort_blk_list
 from modules.utils.pipeline_config import get_config
 from modules.utils.image_utils import generate_mask, get_smart_text_color
-from modules.utils.language_utils import get_language_code, is_no_space_lang
+from modules.utils.language_utils import (
+    get_language_code,
+    is_no_space_lang,
+    to_canonical_language_name,
+)
 from modules.utils.translator_utils import get_raw_translation, get_raw_text, format_translations, is_renderable_translation
 from modules.rendering.render import get_best_render_area, pyside_word_wrap, is_vertical_block
 from modules.utils.device import resolve_device
 from modules.utils.exceptions import InsufficientCreditsException
+from app.controllers.single_pass import use_single_pass, run_single_pass
+from app.controllers.text_centering import block_center, centered_position
 from app.path_materialization import ensure_path_materialized
+from modules.browser_sites import resolve_key
 from app.ui.canvas.text_item import OutlineInfo, OutlineType
 from app.ui.canvas.text.text_item_properties import TextItemProperties
 from app.ui.messages import Messages
@@ -84,6 +91,97 @@ class BatchProcessor:
         worker = getattr(self.main_page, "current_worker", None)
         return bool(worker and worker.is_cancelled)
 
+    def _are_blocks_valid(self, image_path: str) -> bool:
+        """True se lo stato della pagina contiene caselle riutilizzabili."""
+        state = self.main_page.image_states.get(image_path) or {}
+        blocks = state.get("blk_list") or []
+        if not blocks:
+            return False
+        valid = [
+            blk for blk in blocks
+            if getattr(blk, "xyxy", None) is not None and len(blk.xyxy) >= 4
+        ]
+        return bool(valid) and (len(valid) / len(blocks)) >= 0.5
+
+    def detect_all_text_boxes(self, paths: List[str] = None) -> dict:
+        """Rileva le caselle di testo di tutte le immagini, una sola volta.
+
+        I risultati vengono salvati in ``image_states[path]['blk_list']`` con
+        il marcatore ``detection_completed``: ``batch_process`` li riutilizza
+        saltando il rilevamento. Le pagine gia' rilevate non vengono rifatte.
+        """
+        paths = paths or self.main_page.image_files
+        results: dict = {}
+        total_images = len(paths)
+        if not total_images:
+            return results
+
+        try:
+            if self.main_page.file_handler.should_pre_materialize(paths):
+                count = self.main_page.file_handler.pre_materialize(paths)
+                logger.info("Detect-all pre-materialized %d paths.", count)
+        except Exception:
+            logger.debug("Detect-all pre-materialization failed; continuing lazily.", exc_info=True)
+
+        if self.block_detection.block_detector_cache is None:
+            self.block_detection.block_detector_cache = TextBlockDetector(
+                self.main_page.settings_page
+            )
+
+        for index, image_path in enumerate(paths):
+            if self._is_cancelled():
+                return results
+
+            self.emit_progress(index, total_images, 1, 3, False)
+
+            state = self.main_page.image_states.setdefault(image_path, {})
+            state.setdefault(
+                "source_lang",
+                to_canonical_language_name(
+                    self.main_page.s_combo.currentText(), self.main_page.lang_mapping
+                ),
+            )
+            state.setdefault(
+                "target_lang",
+                to_canonical_language_name(
+                    self.main_page.t_combo.currentText(), self.main_page.lang_mapping
+                ),
+            )
+
+            if self._are_blocks_valid(image_path):
+                blk_list = state["blk_list"]
+                logger.info("Detect-all: riutilizzo %d caselle per %s", len(blk_list), image_path)
+            else:
+                ensure_path_materialized(image_path)
+                image = imk.read_image(image_path)
+                blk_list = self.block_detection.block_detector_cache.detect(image)
+                if blk_list:
+                    get_best_render_area(blk_list, image)
+                    source_lang = state.get("source_lang") or to_canonical_language_name(
+                        self.main_page.s_combo.currentText(), self.main_page.lang_mapping
+                    )
+                    self.block_detection.annotate_language_if_auto(image, blk_list, source_lang)
+                    rtl = source_lang == "Japanese"
+                    blk_list = sort_blk_list(blk_list, rtl)
+
+                state.update({
+                    "blk_list": blk_list,
+                    "detection_completed": True,
+                    "detection_timestamp": datetime.now().isoformat(),
+                    "detection_method": "detect_all_text_boxes",
+                    "blocks_edited": False,
+                })
+                logger.info(
+                    "Detect-all: rilevate %d caselle per %s",
+                    len(blk_list) if blk_list else 0,
+                    image_path,
+                )
+
+            results[image_path] = blk_list
+
+        self.emit_progress(total_images, total_images, 3, 3, True)
+        return results
+
     def batch_process(self, selected_paths: List[str] = None):
         timestamp = datetime.now().strftime("%b-%d-%Y_%I-%M-%S%p")
         image_list = selected_paths if selected_paths is not None else self.main_page.image_files
@@ -134,16 +232,33 @@ class BatchProcessor:
                 self.log_skipped_image(directory, timestamp, image_path, "User-skipped")
                 continue
 
-            # Text Block Detection
+            # Text Block Detection: riutilizza le caselle di "Rileva Tutto"
+            # quando presenti, altrimenti rileva come nel flusso storico.
             self.emit_progress(index, total_images, 1, 10, False)
             if self._is_cancelled():
                 return
 
-            # Use the shared block detector from the handler
-            if self.block_detection.block_detector_cache is None:
-                self.block_detection.block_detector_cache = TextBlockDetector(settings_page)
-            
-            blk_list = self.block_detection.block_detector_cache.detect(image)
+            state = self.main_page.image_states.get(image_path, {})
+            if state.get("blocks_edited") and not state.get("blk_list"):
+                # L'utente ha svuotato a mano la pagina: non reintegrare cio'
+                # che ha cancellato con un nuovo rilevamento automatico.
+                blk_list = []
+                logger.info("Batch: pagina svuotata manualmente, rilevamento saltato: %s", image_path)
+            elif self._are_blocks_valid(image_path):
+                blk_list = state["blk_list"]
+                logger.info(
+                    "Batch: riutilizzo %d caselle rilevate in precedenza: %s",
+                    len(blk_list), image_path,
+                )
+            else:
+                # Use the shared block detector from the handler
+                if self.block_detection.block_detector_cache is None:
+                    self.block_detection.block_detector_cache = TextBlockDetector(settings_page)
+
+                blk_list = self.block_detection.block_detector_cache.detect(image)
+                if blk_list:
+                    get_best_render_area(blk_list, image)
+                    self.block_detection.annotate_language_if_auto(image, blk_list, source_lang)
 
             self.emit_progress(index, total_images, 2, 10, False)
             if self._is_cancelled():
@@ -151,7 +266,47 @@ class BatchProcessor:
 
             self.block_detection.annotate_language_if_auto(image, blk_list, source_lang)
 
-            if blk_list:
+            translator_key = settings_page.get_tool_selection('translator')
+            site_key = resolve_key(translator_key)
+            single_pass_done = False
+
+            if blk_list and use_single_pass(settings_page, blk_list, site_key):
+                # OCR 'Gemini browser' + traduttore browser: una sola chiamata
+                # scrive sia blk.text (orig) sia blk.translation (transl).
+                target_en = self.main_page.lang_mapping.get(target_lang, target_lang)
+                try:
+                    blk_list, stats, timings = run_single_pass(
+                        image, blk_list, source_lang, target_en, site_key
+                    )
+                    single_pass_done = True
+                    if not any(
+                        (getattr(b, "text", "") or "").strip()
+                        or (getattr(b, "translation", "") or "").strip()
+                        for b in blk_list
+                    ):
+                        raise RuntimeError("Single-pass senza testo ne' traduzioni")
+                    logger.info(
+                        "Single-pass completato per %s: blocchi=%s mancanti=%s (%ss)",
+                        image_path, timings.get('n_blocks'),
+                        len(stats.get('missing', [])), timings.get('gemini_s'),
+                    )
+                    ocr_model = settings_page.get_tool_selection('ocr')
+                    device = resolve_device(settings_page.is_gpu_enabled())
+                    ocr_cache_key = self.cache_manager._get_ocr_cache_key(
+                        image, source_lang, ocr_model, device
+                    )
+                    self.cache_manager._cache_ocr_results(ocr_cache_key, blk_list)
+                except Exception as e:
+                    err_msg = str(e)
+                    logger.exception("Single-pass failed: %s", err_msg)
+                    self.skip_save(directory, timestamp, base_name, extension, archive_bname, image)
+                    self.main_page.image_skipped.emit(image_path, "Translator", err_msg)
+                    self.log_skipped_image(
+                        directory, timestamp, image_path,
+                        f"Single-pass: {err_msg}", traceback.format_exc(),
+                    )
+                    continue
+            elif blk_list:
                 # Get ocr cache key for batch processing
                 ocr_model = settings_page.get_tool_selection('ocr')
                 device = resolve_device(settings_page.is_gpu_enabled())
@@ -207,48 +362,51 @@ class BatchProcessor:
 
             # Get Translations/ Export if selected
             extra_context = settings_page.get_llm_settings()['extra_context']
-            translator_key = settings_page.get_tool_selection('translator')
-            translator = Translator(self.main_page, source_lang, target_lang)
-            
+
             # Get translation cache key for batch processing
             translation_cache_key = self.cache_manager._get_translation_cache_key(
                 image, source_lang, target_lang, translator_key, extra_context
             )
-            
-            try:
-                translator.translate(blk_list, image, extra_context)
-                # Cache the translation results for potential future use
-                self.cache_manager._cache_translation_results(translation_cache_key, blk_list)
-            except InsufficientCreditsException:
-                raise
-            except Exception as e:
-                # if it's a connection/network error, give a short message
-                if isinstance(e, requests.exceptions.ConnectionError):
-                    err_msg = QCoreApplication.translate("Messages", "Unable to connect to the server.\nPlease check your internet connection.")
-                # if it's an HTTPError, try to pull the "error_description" field
-                elif isinstance(e, requests.exceptions.HTTPError):
-                    status_code = e.response.status_code if e.response is not None else 500
-                    if status_code >= 500:
-                        err_msg = Messages.get_server_error_text(status_code, context='translation')
-                    else:
-                        try:
-                            err_json = e.response.json()
-                            if "detail" in err_json and isinstance(err_json["detail"], dict):
-                                err_msg = err_json["detail"].get("error_description", str(e))
-                            else:
-                                err_msg = err_json.get("error_description", str(e))
-                        except Exception:
-                            err_msg = str(e)
-                else:
-                    err_msg = str(e)
 
-                logger.exception(f"Translation failed: {err_msg}")
-                reason = f"Translator: {err_msg}"
-                full_traceback = traceback.format_exc()
-                self.skip_save(directory, timestamp, base_name, extension, archive_bname, image)
-                self.main_page.image_skipped.emit(image_path, "Translator", err_msg)
-                self.log_skipped_image(directory, timestamp, image_path, reason, full_traceback)
-                continue
+            if single_pass_done:
+                # Le traduzioni sono gia' nei blocchi (scritte da apply_single_pass).
+                self.cache_manager._cache_translation_results(translation_cache_key, blk_list)
+            else:
+                translator = Translator(self.main_page, source_lang, target_lang)
+                try:
+                    translator.translate(blk_list, image, extra_context)
+                    # Cache the translation results for potential future use
+                    self.cache_manager._cache_translation_results(translation_cache_key, blk_list)
+                except InsufficientCreditsException:
+                    raise
+                except Exception as e:
+                    # if it's a connection/network error, give a short message
+                    if isinstance(e, requests.exceptions.ConnectionError):
+                        err_msg = QCoreApplication.translate("Messages", "Unable to connect to the server.\nPlease check your internet connection.")
+                    # if it's an HTTPError, try to pull the "error_description" field
+                    elif isinstance(e, requests.exceptions.HTTPError):
+                        status_code = e.response.status_code if e.response is not None else 500
+                        if status_code >= 500:
+                            err_msg = Messages.get_server_error_text(status_code, context='translation')
+                        else:
+                            try:
+                                err_json = e.response.json()
+                                if "detail" in err_json and isinstance(err_json["detail"], dict):
+                                    err_msg = err_json["detail"].get("error_description", str(e))
+                                else:
+                                    err_msg = err_json.get("error_description", str(e))
+                            except Exception:
+                                err_msg = str(e)
+                    else:
+                        err_msg = str(e)
+
+                    logger.exception(f"Translation failed: {err_msg}")
+                    reason = f"Translator: {err_msg}"
+                    full_traceback = traceback.format_exc()
+                    self.skip_save(directory, timestamp, base_name, extension, archive_bname, image)
+                    self.main_page.image_skipped.emit(image_path, "Translator", err_msg)
+                    self.log_skipped_image(directory, timestamp, image_path, reason, full_traceback)
+                    continue
 
             if self._is_cancelled():
                 return
@@ -416,7 +574,7 @@ class BatchProcessor:
                     bold=bold,
                     italic=italic,
                     underline=underline,
-                    position=(x1, y1),
+                    position=centered_position(blk, rendered_width, rendered_height),
                     rotation=blk.angle,
                     scale=1.0,
                     transform_origin=blk.tr_origin_point,
@@ -424,6 +582,7 @@ class BatchProcessor:
                     height=rendered_height,
                     direction=direction,
                     vertical=vertical,
+                    block_center=block_center(blk),
                     selection_outlines=[
                         OutlineInfo(0, len(translation), 
                         outline_color, 

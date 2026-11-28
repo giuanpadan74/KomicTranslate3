@@ -188,6 +188,12 @@ class BlockDetectionHandler:
         rtl = True if source_lang_english == 'Japanese' else False
         self.main_page.blk_list = sort_blk_list(self.main_page.blk_list, rtl)
 
+        # Le caselle appena rilevate vengono evidenziate automaticamente.
+        viewer = self.main_page.image_viewer
+        viewer.set_detected_boxes_highlight(True)
+        if hasattr(self.main_page, "_set_markers_button_checked"):
+            self.main_page._set_markers_button_checked(True)
+
         if load_rects and not self.main_page.webtoon_mode:
             stack = self.main_page.undo_group.activeStack()
             if stack is not None:

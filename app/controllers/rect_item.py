@@ -72,13 +72,15 @@ class RectItemController:
 
         new_blk = TextBlock(text_bbox=np.array(new_rect_coords))
         self.main.blk_list.append(new_blk)
+        self.main.mark_current_page_blocks_edited()
         command = AddRectangleCommand(self.main, rect_item, new_blk, self.main.blk_list)
-        self.main.undo_group.activeStack().push(command)
+        self.main.push_command(command)
 
     def handle_rectangle_deletion(self, rect: QRectF):
         rect_coords = rect.getCoords()
         current_text_block = self.find_corresponding_text_block(rect_coords, 0.5)
         self.main.blk_list.remove(current_text_block)
+        self.main.mark_current_page_blocks_edited()
 
     def handle_rectangle_change(
             self, 
@@ -100,9 +102,10 @@ class RectItemController:
                 break
 
     def rect_change_undo(self, old_state, new_state):
+        self.main.mark_current_page_blocks_edited()
         command = BoxesChangeCommand(self.main.image_viewer, old_state,
                                          new_state, self.main.blk_list)
-        self.main.undo_group.activeStack().push(command)
+        self.main.push_command(command)
         self.handle_rectangle_change(
             old_state.rect, 
             new_state.rect,

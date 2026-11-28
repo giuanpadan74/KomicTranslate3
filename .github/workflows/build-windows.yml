@@ -1,0 +1,73 @@
+name: Build Windows EXE
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v5
+
+      - name: Set up Python
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+          cache: 'pip'
+
+      - name: Install dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install pyinstaller
+
+      - name: Generate icons from KT3.webp
+        run: python installer/make_icons.py
+
+      - name: Build launcher avvia.exe
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile --noconsole `
+            --name avvia --icon resources/icons/icon.ico `
+            --add-data "installer/logo.png;." installer/launcher.py
+          copy dist\avvia.exe avvia.exe
+
+      - name: Stage payload zip
+        shell: pwsh
+        run: |
+          $stage = "stage_payload"
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Force $stage | Out-Null
+          $dirs = @('app','docs','imkit','installer','modules','pipeline','resources','tests')
+          foreach ($d in $dirs) {
+            if (Test-Path $d) { Copy-Item -Recurse -Force $d "$stage\$d" }
+          }
+          Get-ChildItem -File | Where-Object {
+            $_.Extension -in @('.py','.bat','.ps1','.txt','.md','.json','.ttf','.otf','.woff','.woff2') -or $_.Name -eq 'LICENSE'
+          } | Copy-Item -Force -Destination $stage
+          Copy-Item -Force avvia.exe $stage
+          $zip = "payload.zip"
+          if (Test-Path $zip) { Remove-Item -Force $zip }
+          Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force
+
+      - name: Build setup exe
+        run: |
+          python -m PyInstaller --noconfirm --clean --onefile `
+            --name kt-3.0.3-win-setup --icon resources/icons/icon.ico `
+            --add-data "payload.zip;." `
+            --add-data "installer/logo.png;." installer/installer_exe.py
+
+      - name: Self-test
+        run: dist\kt-3.0.3-win-setup.exe --self-test
+
+      - name: Upload EXE artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: KomicTranslate3-Windows
+          path: dist/kt-3.0.3-win-setup.exe
+          if-no-files-found: error
+          retention-days: 30

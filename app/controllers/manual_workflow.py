@@ -1,9 +1,19 @@
 from __future__ import annotations
 
+import logging
 from typing import TYPE_CHECKING, Any, Sequence
 
 from PySide6 import QtCore
 
+from app.controllers.single_pass import (
+    fallback_local_ocr_for_empty,
+    run_single_pass,
+    single_pass_pending,
+    use_single_pass,
+)
+from app.controllers.text_centering import center_text_item_on_block, find_block_for_item
+from app.ui.dayu_widgets.message import MMessage
+from modules.browser_sites import resolve_key
 from modules.detection.processor import TextBlockDetector
 from modules.ocr.processor import OCRProcessor
 from modules.rendering.render import pyside_word_wrap, is_vertical_block, get_best_render_area
@@ -16,6 +26,8 @@ from modules.utils.pipeline_config import validate_ocr, validate_translator
 from modules.utils.textblock import sort_blk_list
 from modules.utils.translator_utils import is_there_text, format_translations, set_upper_case
 from pipeline.webtoon_utils import get_visible_text_items, get_first_visible_block
+
+logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from app.ui.canvas.text_item import TextBlockItem
@@ -316,6 +328,11 @@ class ManualWorkflowController:
 
     def translate_image(self, single_block: bool = False) -> None:
         selected_paths = self._selected_page_paths()
+        settings_page = self.main.settings_page
+        translator_key = settings_page.get_tool_selection("translator")
+        site_key = resolve_key(translator_key)
+        sp_pending = single_pass_pending(settings_page)
+
         if len(selected_paths) > 1 and not single_block:
             has_any_text = False
             for file_path in selected_paths:
@@ -323,7 +340,7 @@ class ManualWorkflowController:
                 if is_there_text(blk_list):
                     has_any_text = True
                     break
-            if not has_any_text:
+            if not has_any_text and not sp_pending:
                 return
             for file_path in selected_paths:
                 target_lang = self.main.image_states.get(file_path, {}).get(
@@ -365,7 +382,6 @@ class ManualWorkflowController:
                         continue
                     source_lang = state.get("source_lang", source_lang_fallback)
                     target_lang = state.get("target_lang", target_lang_fallback)
-                    translator = Translator(self.main, source_lang, target_lang)
                     cache_key = cache_manager._get_translation_cache_key(
                         image,
                         source_lang,
@@ -373,6 +389,28 @@ class ManualWorkflowController:
                         translator_key,
                         extra_context,
                     )
+
+                    if use_single_pass(settings_page, blk_list, site_key):
+                        target_en = self.main.lang_mapping.get(target_lang, target_lang)
+                        try:
+                            blocks, stats, timings = run_single_pass(
+                                image, blk_list, source_lang, target_en, site_key
+                            )
+                        except Exception as exc:  # noqa: BLE001 - browser best-effort
+                            logger.warning("Single-pass fallito per %s: %s", file_path, exc)
+                            continue
+                        ocr_model = settings_page.get_tool_selection("ocr")
+                        device = resolve_device(settings_page.is_gpu_enabled())
+                        ocr_key = cache_manager._get_ocr_cache_key(
+                            image, source_lang, ocr_model, device
+                        )
+                        cache_manager._cache_ocr_results(ocr_key, blocks)
+                        cache_manager._cache_translation_results(cache_key, blocks)
+                        set_upper_case(blocks, upper_case)
+                        results[file_path] = blocks
+                        continue
+
+                    translator = Translator(self.main, source_lang, target_lang)
                     if cache_manager._can_serve_all_blocks_from_translation_cache(cache_key, blk_list):
                         cache_manager._apply_cached_translations_to_blocks(cache_key, blk_list)
                     else:
@@ -410,12 +448,19 @@ class ManualWorkflowController:
         target_lang = to_canonical_language_name(
             self.main.t_combo.currentText(), self.main.lang_mapping
         )
-        if not is_there_text(self.main.blk_list) or not validate_translator(
+        sp_single = sp_pending and use_single_pass(
+            settings_page, self.main.blk_list, site_key
+        )
+        if (not sp_single and not is_there_text(self.main.blk_list)) or not validate_translator(
             self.main, target_lang
         ):
             return
         self.main.loading.setVisible(True)
         self.main.disable_hbutton_group()
+
+        if sp_single and not self.main.webtoon_mode and not single_block:
+            self._run_manual_single_pass(site_key, single_block)
+            return
 
         if self.main.webtoon_mode:
             self.main.run_threaded(
@@ -429,8 +474,108 @@ class ManualWorkflowController:
                 lambda: self.main.pipeline.translate_image(single_block),
                 None,
                 self.main.default_error_handler,
+                lambda: self._on_translation_finished(single_block),
+            )
+
+    def _run_manual_single_pass(self, site_key: str, single_block: bool = False) -> None:
+        """Un-passaggio manuale: OCR+traduzione in una sola finestra browser."""
+        main = self.main
+        file_path = self._current_file_path()
+        if file_path is None:
+            return
+
+        blk_list = main.blk_list
+        source_lang = to_canonical_language_name(
+            main.s_combo.currentText(), main.lang_mapping
+        )
+        target_lang = to_canonical_language_name(
+            main.t_combo.currentText(), main.lang_mapping
+        )
+        target_en = main.lang_mapping.get(target_lang, target_lang)
+        image = self._load_page_image(file_path)
+        if image is None:
+            return
+
+        def _work():
+            return run_single_pass(image, blk_list, source_lang, target_en, site_key)
+
+        def _on_done(result):
+            if not result:
+                _on_error(("SinglePass", "Risultato vuoto", ""))
+                return
+            blocks, stats, timings = result
+            if not any(
+                (getattr(b, "text", "") or "").strip()
+                or (getattr(b, "translation", "") or "").strip()
+                for b in blocks
+            ):
+                _on_error(("SinglePass", "Risultato vuoto", ""))
+                return
+            state = main.image_states.setdefault(file_path, {})
+            state["blk_list"] = blocks
+            main.blk_list = blocks
+
+            cache_manager = main.pipeline.cache_manager
+            extra_context = main.settings_page.get_llm_settings()["extra_context"]
+            translation_key = main.settings_page.get_tool_selection("translator")
+            cache_key = cache_manager._get_translation_cache_key(
+                image, source_lang, target_lang, translation_key, extra_context
+            )
+            ocr_model = main.settings_page.get_tool_selection("ocr")
+            device = resolve_device(main.settings_page.is_gpu_enabled())
+            ocr_key = cache_manager._get_ocr_cache_key(
+                image, source_lang, ocr_model, device
+            )
+            cache_manager._cache_ocr_results(ocr_key, blocks)
+            cache_manager._cache_translation_results(cache_key, blocks)
+            set_upper_case(
+                blocks, main.settings_page.ui.uppercase_checkbox.isChecked()
+            )
+
+            main.batch_report_ctrl.resolve_translated_pages([file_path])
+            main.mark_project_dirty()
+            if stats.get("missing") or stats.get("suspicious"):
+                MMessage.warning(
+                    text=main.tr(
+                        "Alcune caselle non sono state riconosciute o tradotte correttamente."
+                    ),
+                    parent=main,
+                    duration=5,
+                    closable=True,
+                )
+            logger.info(
+                "Single-pass manuale completato: blocchi=%s mancanti=%s (%ss)",
+                timings.get("n_blocks"), len(stats.get("missing", [])),
+                timings.get("gemini_s"),
+            )
+
+        def _on_error(error_tuple):
+            logger.warning("Single-pass manuale fallito: %s", error_tuple)
+            filled = fallback_local_ocr_for_empty(main, image, main.blk_list, source_lang)
+            if not filled:
+                MMessage.warning(
+                    text=main.tr(
+                        "Un-passaggio senza risultati: prova Riconosci e Traduci separati."
+                    ),
+                    parent=main,
+                    duration=5,
+                    closable=True,
+                )
+                return
+            # Ora i blocchi hanno testo: la traduzione torna al percorso normale.
+            main.run_threaded(
+                lambda: main.pipeline.translate_image(single_block),
+                None,
+                main.default_error_handler,
                 lambda: self.update_translated_text_items(single_block),
             )
+
+        main.run_threaded(
+            _work,
+            _on_done,
+            _on_error,
+            lambda: self.update_translated_text_items(single_block),
+        )
 
     def _get_visible_text_items(self) -> list[TextBlockItem]:
         if not self.main.webtoon_mode:
@@ -439,15 +584,35 @@ class ManualWorkflowController:
             self.main.image_viewer.text_items, self.main.image_viewer.webtoon_manager
         )
 
+    def _on_translation_finished(self, single_block: bool) -> None:
+        """Callback after translation completes.
+        
+        Synchronizes main.blk_list with the page's blk_list so that
+        update_translated_text_items can find translated blocks geometrically.
+        """
+        # Synchronize main.blk_list with page blk_list
+        if (hasattr(self.main, 'pipeline') and 
+            self.main.pipeline and 
+            hasattr(self.main.pipeline, 'main_page') and
+            self.main.pipeline.main_page and
+            hasattr(self.main.pipeline.main_page, 'blk_list')):
+            self.main.blk_list = self.main.pipeline.main_page.blk_list
+        
+        self.update_translated_text_items(single_block)
+
     def update_translated_text_items(self, single_blk: bool) -> None:
         
         def set_new_text(
-            text_item: TextBlockItem, 
-            wrapped: str, 
-            font_size: int
+            text_item: TextBlockItem,
+            wrapped: str,
+            font_size: int,
+            blk=None,
         ) -> None:
             text_item.set_plain_text(wrapped)
             text_item.set_font_size(font_size)
+            if blk is not None:
+                # Il testo e' cambiato di dimensione: lo ricentro sul balloon.
+                center_text_item_on_block(text_item, blk)
 
         text_items_to_process = self._get_visible_text_items()
         if not text_items_to_process:
@@ -463,19 +628,7 @@ class ManualWorkflowController:
             self._resolve_current_page_if_translated()
             for text_item in text_items_to_process:
                 text_item.handleDeselection()
-                x1, y1 = int(text_item.pos().x()), int(text_item.pos().y())
-                rot = text_item.rotation()
-
-                blk = next(
-                    (
-                        b
-                        for b in self.main.blk_list
-                        if is_close(b.xyxy[0], x1, 5)
-                        and is_close(b.xyxy[1], y1, 5)
-                        and is_close(b.angle, rot, 1)
-                    ),
-                    None,
-                )
+                blk = find_block_for_item(text_item, self.main.blk_list)
                 if not (blk and blk.translation):
                     continue
 
@@ -500,8 +653,8 @@ class ManualWorkflowController:
 
                 self.main.run_threaded(
                     pyside_word_wrap,
-                    lambda wrap_res, ti=text_item: set_new_text(
-                        ti, wrap_res[0], wrap_res[1]
+                    lambda wrap_res, ti=text_item, b=blk: set_new_text(
+                        ti, wrap_res[0], wrap_res[1], b
                     ),
                     self.main.default_error_handler,
                     None,
@@ -529,6 +682,9 @@ class ManualWorkflowController:
 
     def inpaint_and_set(self) -> None:
         if not self.main.image_viewer.hasPhoto():
+            if hasattr(self.main, "clear_operation_highlights"):
+                self.main.clear_operation_highlights()
+            self.main._current_manual_operation = None
             return
 
         selected_paths = self._selected_page_paths()
@@ -616,7 +772,7 @@ class ManualWorkflowController:
             self.main.text_ctrl.clear_text_edits()
             self.main.loading.setVisible(True)
             self.main.disable_hbutton_group()
-            self.main.undo_group.activeStack().beginMacro("inpaint")
+            self.main.begin_undo_macro("inpaint")
             self.main.run_threaded(
                 self.main.pipeline.inpaint,
             self.main.pipeline.inpaint_complete,
@@ -634,13 +790,13 @@ class ManualWorkflowController:
         else:
             blk_list, load_rects = result
         self.main.blk_list = blk_list
-        self.main.undo_group.activeStack().beginMacro("draw_segmentation_boxes")
+        self.main.begin_undo_macro("draw_segmentation_boxes")
         image = self.main.image_viewer.get_image_array()
         for blk in self.main.blk_list:
             if blk.xyxy is not None:
                 stroke = self.main.image_viewer.drawing_manager.make_segmentation_stroke_data(blk, image)
                 self.main.image_viewer.draw_segmentation_lines(blk.xyxy, stroke=stroke)
-        self.main.undo_group.activeStack().endMacro()
+        self.main.end_undo_macro()
 
     def load_segmentation_points(self) -> None:
         if self.main.image_viewer.hasPhoto():
@@ -655,7 +811,7 @@ class ManualWorkflowController:
 
             selected_paths = self._selected_page_paths()
             if len(selected_paths) > 1:
-                self.main.undo_group.activeStack().beginMacro("draw_segmentation_boxes")
+                self.main.begin_undo_macro("draw_segmentation_boxes")
                 context = self._prepare_multi_page_context(selected_paths)
 
                 def compute_selected_bboxes() -> dict[str, tuple[list[TextBlock], list[dict]]]:
@@ -698,11 +854,11 @@ class ManualWorkflowController:
 
                     if results:
                         self.main.mark_project_dirty()
-                    self.main.undo_group.activeStack().endMacro()
+                    self.main.end_undo_macro()
 
                 def on_selected_bboxes_error(error_tuple: tuple) -> None:
                     try:
-                        self.main.undo_group.activeStack().endMacro()
+                        self.main.end_undo_macro()
                     except Exception:
                         pass
                     self.main.default_error_handler(error_tuple)
@@ -716,7 +872,7 @@ class ManualWorkflowController:
                 return
 
             if self.main.blk_list:
-                self.main.undo_group.activeStack().beginMacro("draw_segmentation_boxes")
+                self.main.begin_undo_macro("draw_segmentation_boxes")
 
                 if self.main.webtoon_mode:
                     self.main.run_threaded(
@@ -763,4 +919,4 @@ class ManualWorkflowController:
             for blk, stroke in results:
                 if stroke is not None:
                     self.main.image_viewer.draw_segmentation_lines(blk.xyxy, stroke=stroke)
-        self.main.undo_group.activeStack().endMacro()
+        self.main.end_undo_macro()

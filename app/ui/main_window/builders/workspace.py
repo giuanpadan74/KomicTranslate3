@@ -1,6 +1,6 @@
-from PySide6 import QtCore, QtWidgets
+from PySide6 import QtCore, QtGui, QtWidgets
 from PySide6.QtCore import QSettings
-from PySide6.QtGui import QIntValidator
+from PySide6.QtGui import QDoubleValidator, QIntValidator
 
 from app.ui.dayu_widgets import dayu_theme
 from app.ui.dayu_widgets.browser import MDragFileButton
@@ -13,10 +13,12 @@ from app.ui.dayu_widgets.loading import MLoading
 from app.ui.dayu_widgets.progress_bar import MProgressBar
 from app.ui.dayu_widgets.push_button import MPushButton
 from app.ui.dayu_widgets.radio_button import MRadioButton
-from app.ui.dayu_widgets.slider import MSlider
+from app.ui.dayu_widgets.spin_box import MSpinBox
 from app.ui.dayu_widgets.text_edit import MTextEdit
 from app.ui.dayu_widgets.tool_button import MToolButton
 from app.ui.search_replace_panel import SearchReplacePanel
+from app.ui.widgets.color_button import MColorToolButton
+from app.ui.widgets.reorderable_sections import DraggableSection, ReorderablePanel
 from app.ui.main_window.constants import supported_source_languages, supported_target_languages
 
 
@@ -24,7 +26,19 @@ class WorkspaceMixin:
     def _create_main_content(self):
         content_widget = QtWidgets.QWidget()
 
+        # I controlli operativi possono essere mostrati nella barra in alto
+        # (default) oppure nella colonna destra. Lo switch viaggia con loro.
         header_layout = QtWidgets.QHBoxLayout()
+        self.operations_top_widget = QtWidgets.QWidget()
+        self.operations_top_widget.setObjectName("operationsTopWidget")
+        self.operations_top_widget.setLayout(header_layout)
+
+        side_layout = QtWidgets.QVBoxLayout()
+        side_layout.setContentsMargins(0, 0, 0, 0)
+        side_layout.setSpacing(4)
+        self.operations_side_widget = QtWidgets.QWidget()
+        self.operations_side_widget.setObjectName("operationsSideWidget")
+        self.operations_side_widget.setLayout(side_layout)
 
         self.undo_tool_group = MToolButtonGroup(orientation=QtCore.Qt.Horizontal, exclusive=True)
         undo_tools = [
@@ -49,6 +63,20 @@ class WorkspaceMixin:
         for button in self.hbutton_group.get_button_group().buttons():
             button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
 
+        # Nomi stabili per i pulsanti operativi (evidenziazione completamento).
+        (
+            self.detect_button,
+            self.ocr_button,
+            self.translate_manual_button,
+            self.segment_button,
+            self.clean_button,
+            self.render_button,
+        ) = self.hbutton_group.get_button_group().buttons()
+        self._pipeline_button_policies = [
+            button.sizePolicy()
+            for button in self.hbutton_group.get_button_group().buttons()
+        ]
+
         self.progress_bar = MProgressBar().auto_color()
         self.progress_bar.setValue(0)
         self.progress_bar.setVisible(False)
@@ -72,6 +100,10 @@ class WorkspaceMixin:
         )
         self.webtoon_toggle.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
 
+        self.detect_all_button = MPushButton(self.tr("Detect All"))
+        self.detect_all_button.setEnabled(True)
+        self.detect_all_button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+
         self.translate_button = MPushButton(self.tr("Translate All"))
         self.translate_button.setEnabled(True)
         self.translate_button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
@@ -82,15 +114,51 @@ class WorkspaceMixin:
         self.batch_report_button.setEnabled(False)
         self.batch_report_button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
 
+        self.operations_layout_switch = MToolButton()
+        self.operations_layout_switch.small()
+        self.operations_layout_switch.setCheckable(True)
+        self.operations_layout_switch.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self.operations_layout_switch.toggled.connect(self.set_operations_in_sidebar)
+
+        # Layout "alto": disposizione storica, con lo switch subito dopo Render.
         header_layout.addWidget(self.hbutton_group)
-        header_layout.addWidget(self.loading)
+        header_layout.addWidget(self.operations_layout_switch)
         header_layout.addStretch()
         header_layout.addWidget(self.webtoon_toggle)
         header_layout.addWidget(self.manual_radio)
         header_layout.addWidget(self.automatic_radio)
+        header_layout.addWidget(self.detect_all_button)
         header_layout.addWidget(self.translate_button)
         header_layout.addWidget(self.cancel_button)
         header_layout.addWidget(self.batch_report_button)
+
+        # Layout "laterale": righe vuote, popolate in _apply_operations_layout.
+        self._side_mode_row = QtWidgets.QHBoxLayout()
+        self._side_mode_row.addStretch()
+        self._side_batch_row = QtWidgets.QHBoxLayout()
+        self._side_batch_status_row = QtWidgets.QHBoxLayout()
+        side_layout.addLayout(self._side_mode_row)
+        side_layout.addLayout(self._side_batch_row)
+        side_layout.addLayout(self._side_batch_status_row)
+        side_layout.addWidget(MDivider(self.tr("Pipeline")))
+
+        # Pipeline in griglia 2x3: tre colonne uguali (~33% ciascuna).
+        self._side_pipeline_grid = QtWidgets.QGridLayout()
+        self._side_pipeline_grid.setContentsMargins(0, 0, 0, 0)
+        self._side_pipeline_grid.setSpacing(2)
+        for column in range(3):
+            self._side_pipeline_grid.setColumnStretch(column, 1)
+
+        self._side_pipeline_layout = QtWidgets.QVBoxLayout()
+        self._side_pipeline_layout.setContentsMargins(0, 0, 0, 0)
+        self._side_pipeline_layout.setSpacing(2)
+        side_pipeline_host = QtWidgets.QWidget()
+        side_pipeline_host.setLayout(self._side_pipeline_layout)
+        grid_host = QtWidgets.QWidget()
+        grid_host.setLayout(self._side_pipeline_grid)
+        self._side_pipeline_layout.addWidget(grid_host)
+        side_layout.addWidget(side_pipeline_host)
+        side_layout.addStretch()
 
         self.search_panel = SearchReplacePanel(self)
         self.search_panel.setVisible(False)
@@ -142,7 +210,20 @@ class WorkspaceMixin:
         central_layout.setContentsMargins(10, 10, 10, 10)
 
         right_layout = QtWidgets.QVBoxLayout()
-        right_layout.addWidget(MDivider())
+        right_layout.setContentsMargins(0, 0, 0, 0)
+
+        # Tutte le aree della barra laterale sono sezioni trascinabili.
+        self.sidebar_panel = ReorderablePanel("ui/right_sidebar_order")
+        right_scroll = QtWidgets.QScrollArea()
+        right_scroll.setWidgetResizable(True)
+        right_scroll.setWidget(self.sidebar_panel)
+        right_scroll.setHorizontalScrollBarPolicy(
+            QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        )
+        right_scroll.setVerticalScrollBarPolicy(
+            QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded
+        )
+        right_scroll.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
 
         input_layout = QtWidgets.QHBoxLayout()
 
@@ -154,6 +235,15 @@ class WorkspaceMixin:
         self.s_text_edit = MTextEdit()
         self.s_text_edit.setFixedHeight(120)
         s_combo_text_layout.addWidget(self.s_text_edit)
+
+        self.open_translation_editor_button = MPushButton(self.tr("La Traduzione"))
+        self.open_translation_editor_button.setToolTip(
+            self.tr("Modifica tutte le traduzioni in una finestra")
+        )
+        self.open_translation_editor_button.setStyleSheet(
+            "text-align: left; padding-left: 10px;"
+        )
+        s_combo_text_layout.addWidget(self.open_translation_editor_button)
         input_layout.addLayout(s_combo_text_layout)
 
         t_combo_text_layout = QtWidgets.QVBoxLayout()
@@ -164,6 +254,12 @@ class WorkspaceMixin:
         self.t_text_edit = MTextEdit()
         self.t_text_edit.setFixedHeight(120)
         t_combo_text_layout.addWidget(self.t_text_edit)
+
+        self.set_all_button = MPushButton(self.tr("Set for all"))
+        self.set_all_button.setToolTip(
+            self.tr("Sets the Source and Target Language on the current page for all pages")
+        )
+        t_combo_text_layout.addWidget(self.set_all_button)
         input_layout.addLayout(t_combo_text_layout)
 
         text_render_layout = QtWidgets.QVBoxLayout()
@@ -220,12 +316,23 @@ class WorkspaceMixin:
         self.italic_button.setToolTip(self.tr("Italic"))
         self.underline_button = self.create_tool_button(svg="underline.svg", checkable=True)
         self.underline_button.setToolTip(self.tr("Underline"))
+        self.remove_newlines_button = self.create_tool_button(svg="enter-crossed.svg", checkable=False)
+        self.remove_newlines_button.setToolTip(self.tr("Remove line breaks"))
+        # Tastiera: stessa dimensione di "Rimuovi a capo", subito a destra.
+        self.tastiera_button = self.create_tool_button(svg="keyboard.svg", checkable=True)
+        self.tastiera_button.setToolTip(self.tr(
+            "Tastiera: clicca sull'immagine per inserire una casella di testo libera"
+        ))
+        self.tool_buttons["tastiera"] = self.tastiera_button
+        self.tastiera_button.clicked.connect(self.toggle_tastiera_tool)
 
         main_text_settings_layout.addWidget(self.block_font_color_button)
         main_text_settings_layout.addWidget(self.alignment_tool_group)
         main_text_settings_layout.addWidget(self.bold_button)
         main_text_settings_layout.addWidget(self.italic_button)
         main_text_settings_layout.addWidget(self.underline_button)
+        main_text_settings_layout.addWidget(self.remove_newlines_button)
+        main_text_settings_layout.addWidget(self.tastiera_button)
         main_text_settings_layout.addStretch()
 
         outline_settings_layout = QtWidgets.QHBoxLayout()
@@ -250,32 +357,9 @@ class WorkspaceMixin:
         outline_settings_layout.addWidget(self.outline_width_dropdown)
         outline_settings_layout.addStretch()
 
-        rendering_divider_top = MDivider()
-        rendering_divider_bottom = MDivider()
-        text_render_layout.addWidget(rendering_divider_top)
         text_render_layout.addLayout(font_settings_layout)
         text_render_layout.addLayout(main_text_settings_layout)
         text_render_layout.addLayout(outline_settings_layout)
-        text_render_layout.addWidget(rendering_divider_bottom)
-
-        tools_widget = QtWidgets.QWidget()
-        tools_layout = QtWidgets.QVBoxLayout()
-
-        misc_lay = QtWidgets.QHBoxLayout()
-
-        self.pan_button = self.create_tool_button(svg="pan_tool.svg", checkable=True)
-        self.pan_button.setToolTip(self.tr("Pan Image"))
-        self.pan_button.clicked.connect(self.toggle_pan_tool)
-        self.tool_buttons["pan"] = self.pan_button
-
-        self.set_all_button = MPushButton(self.tr("Set for all"))
-        self.set_all_button.setToolTip(
-            self.tr("Sets the Source and Target Language on the current page for all pages")
-        )
-
-        misc_lay.addWidget(self.pan_button)
-        misc_lay.addWidget(self.set_all_button)
-        misc_lay.addStretch()
 
         box_tools_lay = QtWidgets.QHBoxLayout()
 
@@ -298,10 +382,17 @@ class WorkspaceMixin:
             )
         )
 
+        # Selezione multipla (come nella v2): icona check.svg nella riga dei box.
+        self.select_all_boxes_button = self.create_tool_button(svg="check.svg", checkable=False)
+        self.select_all_boxes_button.setToolTip(
+            self.tr("Seleziona tutte le caselle di testo rilevate (come CTRL+click)")
+        )
+
         box_tools_lay.addWidget(self.box_button)
         box_tools_lay.addWidget(self.delete_button)
         box_tools_lay.addWidget(self.clear_rectangles_button)
         box_tools_lay.addWidget(self.draw_blklist_blks)
+        box_tools_lay.addWidget(self.select_all_boxes_button)
 
         self.change_all_blocks_size_dec = self.create_tool_button(svg="minus_line.svg")
         self.change_all_blocks_size_dec.setToolTip(self.tr("Reduce the size of all blocks"))
@@ -323,6 +414,44 @@ class WorkspaceMixin:
         box_tools_lay.addWidget(self.change_all_blocks_size_inc)
         box_tools_lay.addStretch()
 
+        # --- GVB (come nella v2: barra laterale destra) --------------------
+        gvb_tools_lay = QtWidgets.QHBoxLayout()
+
+        self.gvb_region_button = self.create_tool_button(svg="magic-select.svg", checkable=False)
+        self.gvb_region_button.setToolTip(
+            "Seleziona una porzione dell'immagine, copiala negli appunti e apri GVB"
+        )
+        self.gvb_region_button.setIconSize(QtCore.QSize(26, 26))
+        self.gvb_region_button.setFixedSize(30, 30)
+        self.gvb_region_button.clicked.connect(self.start_region_gvb_selection)
+
+        self.gvb_apply_region_button = self.create_tool_button(svg="stamp-post.svg", checkable=False)
+        self.gvb_apply_region_button.setToolTip(
+            "Applica alla tavola l'immagine finale copiata da Gemini"
+        )
+        self.gvb_apply_region_button.setIconSize(QtCore.QSize(26, 26))
+        self.gvb_apply_region_button.setFixedSize(30, 30)
+        self.gvb_apply_region_button.clicked.connect(self.apply_region_from_gvb_clipboard)
+
+        # Stesso formato/colore di "Set for all": MPushButton senza stylesheet.
+        self.prompt_side_button = MPushButton(self.tr("PROMPT"))
+        self.prompt_side_button.setToolTip(
+            "Modifica e salva il prompt da inviare a Gemini insieme all'immagine selezionata"
+        )
+        self.prompt_side_button.clicked.connect(self.open_prompt_editor_dialog)
+
+        self.gvb_simple_side_button = MPushButton(self.tr("Gemini Browser"))
+        self.gvb_simple_side_button.setToolTip(
+            self.tr("Apri Gemini in browser")
+        )
+        self.gvb_simple_side_button.clicked.connect(self.open_simple_gemini_browser)
+
+        gvb_tools_lay.addWidget(self.gvb_region_button)
+        gvb_tools_lay.addWidget(self.gvb_apply_region_button)
+        gvb_tools_lay.addWidget(self.prompt_side_button)
+        gvb_tools_lay.addWidget(self.gvb_simple_side_button)
+        gvb_tools_lay.addStretch()
+
         inp_tools_lay = QtWidgets.QHBoxLayout()
 
         self.brush_button = self.create_tool_button(svg="brush-fill.svg", checkable=True)
@@ -338,40 +467,215 @@ class WorkspaceMixin:
         self.clear_brush_strokes_button = self.create_tool_button(svg="clear-outlined.svg")
         self.clear_brush_strokes_button.setToolTip(self.tr("Remove all the brush strokes on the Image"))
 
+        self.brush_eraser_size_combo = MComboBox().small()
+        self.brush_eraser_size_combo.setToolTip(self.tr("Brush/Eraser Size"))
+        self.brush_eraser_size_combo.addItems(
+            ["1", "2", "5", "10", "15", "20", "25", "30", "40", "50", "75", "100"]
+        )
+        self.brush_eraser_size_combo.setCurrentText("10")
+        self.brush_eraser_size_combo.setFixedWidth(60)
+        self.brush_eraser_size_combo.set_editable(True)
+        self.brush_eraser_size_combo.currentTextChanged.connect(self.set_brush_eraser_size_from_combo)
+
         inp_tools_lay.addWidget(self.brush_button)
         inp_tools_lay.addWidget(self.eraser_button)
         inp_tools_lay.addWidget(self.clear_brush_strokes_button)
+        inp_tools_lay.addWidget(self.brush_eraser_size_combo)
         inp_tools_lay.addStretch()
 
-        self.brush_eraser_slider = MSlider()
-        self.brush_eraser_slider.setMinimum(1)
-        self.brush_eraser_slider.setMaximum(100)
-        self.brush_eraser_slider.setValue(10)
-        self.brush_eraser_slider.setToolTip(self.tr("Brush/Eraser Size Slider"))
-        self.brush_eraser_slider.valueChanged.connect(self.set_brush_eraser_size)
+        # --- Painting (come nella v2: penna + secchiello, una riga sola) -----
+        paint_tools_lay = QtWidgets.QHBoxLayout()
+        paint_tools_lay.setContentsMargins(0, 0, 0, 0)
+        paint_tools_lay.setSpacing(2)
 
-        tools_layout.addLayout(misc_lay)
-        box_div = MDivider(self.tr("Box Drawing"))
-        tools_layout.addWidget(box_div)
-        tools_layout.addLayout(box_tools_lay)
+        self.painting_color_button = MColorToolButton(
+            self.tr("Colore Penna/Secchiello")
+        )
+        self.painting_color_button.set_color(QtGui.QColor(0, 0, 0, 255))
+        self.painting_color_button.colorChanged.connect(self._on_painting_color_changed)
 
-        inp_div = MDivider(self.tr("Inpainting"))
-        tools_layout.addWidget(inp_div)
-        tools_layout.addLayout(inp_tools_lay)
-        tools_layout.addWidget(self.brush_eraser_slider)
-        tools_layout.addStretch()
-        tools_widget.setLayout(tools_layout)
+        self.pen_button = self.create_tool_button(svg="pen-line.svg", checkable=True)
+        self.pen_button.setToolTip(self.tr("Penna"))
+        self.pen_button.clicked.connect(self.toggle_pen_tool)
+        self.tool_buttons["pen"] = self.pen_button
 
-        tools_scroll = QtWidgets.QScrollArea()
-        tools_scroll.setWidgetResizable(True)
-        tools_scroll.setWidget(tools_widget)
-        tools_scroll.setHorizontalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        tools_scroll.setVerticalScrollBarPolicy(QtCore.Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        tools_scroll.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self.pen_size_spinbox = MSpinBox().small()
+        self.pen_size_spinbox.setMinimum(1)
+        self.pen_size_spinbox.setMaximum(50)
+        self.pen_size_spinbox.setValue(5)
+        self.pen_size_spinbox.setFixedWidth(55)
+        self.pen_size_spinbox.setToolTip(self.tr("Dim Penna"))
+        self.pen_size_spinbox.valueChanged.connect(self._on_pen_size_changed)
 
-        right_layout.addLayout(input_layout)
-        right_layout.addLayout(text_render_layout)
-        right_layout.addWidget(tools_scroll, 1)
+        self.bucket_button = self.create_tool_button(svg="paint-bucket.svg", checkable=True)
+        self.bucket_button.setToolTip(self.tr("Secchiello"))
+        self.bucket_button.clicked.connect(self.toggle_bucket_tool)
+        self.tool_buttons["bucket"] = self.bucket_button
+
+        self.bucket_tolerance_spinbox = MSpinBox().small()
+        self.bucket_tolerance_spinbox.setMinimum(0)
+        self.bucket_tolerance_spinbox.setMaximum(100)
+        self.bucket_tolerance_spinbox.setValue(32)
+        self.bucket_tolerance_spinbox.setFixedWidth(55)
+        self.bucket_tolerance_spinbox.setToolTip(self.tr("Tol Secchiello"))
+        self.bucket_tolerance_spinbox.valueChanged.connect(self._on_bucket_tolerance_changed)
+
+        paint_tools_lay.addWidget(self.painting_color_button)
+        paint_tools_lay.addWidget(self.pen_button)
+        paint_tools_lay.addWidget(self.pen_size_spinbox)
+        paint_tools_lay.addSpacing(6)
+        paint_tools_lay.addWidget(self.bucket_button)
+        paint_tools_lay.addWidget(self.bucket_tolerance_spinbox)
+        paint_tools_lay.addStretch()
+
+        # --- Canvas & SVG (come nella v2: una riga, undici controlli) --------
+        canvas_tools_lay = QtWidgets.QHBoxLayout()
+        canvas_tools_lay.setContentsMargins(0, 0, 0, 0)
+        canvas_tools_lay.setSpacing(2)
+
+        self.svg_button = self.create_tool_button(
+            svg="ion--image-outline.svg", checkable=True
+        )
+        self.svg_button.setToolTip(self.tr("Inserisci file SVG"))
+        self.svg_button.clicked.connect(self.toggle_svg_tool)
+        self.tool_buttons["svg"] = self.svg_button
+
+        self.fill_color_button = MColorToolButton(self.tr("Colore riempimento"))
+        self.fill_color_button.set_color(QtGui.QColor(255, 255, 255, 180))
+
+        self.border_color_button = MColorToolButton(self.tr("Colore bordo"))
+        self.border_color_button.set_color(QtGui.QColor(0, 0, 0, 255))
+
+        self.svg_border_width_selector = MComboBox().small()
+        self.svg_border_width_selector.addItems([str(i) for i in range(0, 11)])
+        self.svg_border_width_selector.set_editable(True)
+        self.svg_border_width_selector.setCurrentText("2")
+        self.svg_border_width_selector.setFixedWidth(40)
+        self.svg_border_width_selector.setToolTip(
+            self.tr("Spessore bordo (0 per nascondere)")
+        )
+
+        self.reset_styles_button = self.create_tool_button(svg="undo.svg")
+        self.reset_styles_button.setToolTip(self.tr("Ripristina stili originali"))
+
+        self.width_input = MLineEdit().small()
+        self.width_input.setFixedWidth(44)
+        self.width_input.setPlaceholderText("W")
+        self.width_input.setValidator(QDoubleValidator(0.1, 10000.0, 1))
+
+        self.height_input = MLineEdit().small()
+        self.height_input.setFixedWidth(44)
+        self.height_input.setPlaceholderText("H")
+        self.height_input.setValidator(QDoubleValidator(0.1, 10000.0, 1))
+
+        self.bring_front_button = self.create_tool_button(svg="bring_to_front.svg")
+        self.bring_front_button.setToolTip(self.tr("Porta in primo piano"))
+
+        self.send_back_button = self.create_tool_button(svg="send_to_back.svg")
+        self.send_back_button.setToolTip(self.tr("Porta in secondo piano"))
+
+        self.save_svg_button = self.create_tool_button(svg="save.svg")
+        self.save_svg_button.setToolTip(self.tr("Salva SVG modificato"))
+
+        self.svg_delete_button = self.create_tool_button(svg="delete.svg")
+        self.svg_delete_button.setToolTip(self.tr("Elimina Forma"))
+
+        canvas_tools_lay.addWidget(self.svg_button)
+        canvas_tools_lay.addWidget(self.fill_color_button)
+        canvas_tools_lay.addWidget(self.border_color_button)
+        canvas_tools_lay.addWidget(self.svg_border_width_selector)
+        canvas_tools_lay.addWidget(self.reset_styles_button)
+        canvas_tools_lay.addWidget(self.width_input)
+        canvas_tools_lay.addWidget(self.height_input)
+        canvas_tools_lay.addWidget(self.bring_front_button)
+        canvas_tools_lay.addWidget(self.send_back_button)
+        canvas_tools_lay.addWidget(self.save_svg_button)
+        canvas_tools_lay.addWidget(self.svg_delete_button)
+        canvas_tools_lay.addStretch()
+
+        # --- Vista (come nella v2, con i colori standard v3) ---------------
+        view_tools_lay = QtWidgets.QHBoxLayout()
+
+        self.toggle_text_boxes_button = MPushButton(self.tr("Nascondi\nTesto"))
+        self.toggle_text_boxes_button.setEnabled(False)
+        self.toggle_text_boxes_button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self.toggle_text_boxes_button.setToolTip(
+            "Nasconde o mostra le caselle di testo create da 'Traduci Tutto'"
+        )
+
+        self.original_button = MPushButton(self.tr("Original"))
+        self.original_button.setEnabled(False)
+        self.original_button.setCheckable(True)
+        self.original_button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+
+        # Stesso stile di Originale: nessuno stylesheet, subito a destra.
+        self.markers_button = MPushButton(self.tr("Marcatori"))
+        self.markers_button.setEnabled(False)
+        self.markers_button.setCheckable(True)
+        self.markers_button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self.markers_button.setToolTip(self.tr("Evidenzia le caselle di testo rilevate"))
+
+        self.center_text_button = MPushButton(self.tr("Centra"))
+        self.center_text_button.setEnabled(False)
+        self.center_text_button.setFocusPolicy(QtCore.Qt.FocusPolicy.NoFocus)
+        self.center_text_button.setToolTip(
+            self.tr("Centra il testo nei balloon")
+        )
+
+        view_tools_lay.addWidget(self.toggle_text_boxes_button)
+        view_tools_lay.addWidget(self.original_button)
+        view_tools_lay.addWidget(self.markers_button)
+        view_tools_lay.addWidget(self.center_text_button)
+        view_tools_lay.addStretch()
+
+        # Ogni area diventa una sezione trascinabile.
+        operations_section = DraggableSection(
+            "operations", self.tr("Operazioni")
+        )
+        operations_section.add_content_widget(self.operations_side_widget)
+        self._operations_section = operations_section
+
+        languages_section = DraggableSection(
+            "languages", self.tr("Lingue e testo")
+        )
+        languages_section.add_content_layout(input_layout)
+
+        rendering_section = DraggableSection(
+            "rendering", self.tr("Rendering del testo")
+        )
+        rendering_section.add_content_layout(text_render_layout)
+
+        tool_sections = [
+            DraggableSection("box", self.tr("Box Drawing")),
+            DraggableSection("inpainting", self.tr("Inpainting")),
+            DraggableSection("painting", self.tr("Painting")),
+            DraggableSection("canvas", self.tr("Canvas")),
+            DraggableSection("gvb", self.tr("GVB")),
+            DraggableSection("view", self.tr("Vista")),
+        ]
+        for section, layout in zip(
+            tool_sections,
+            (
+                box_tools_lay,
+                inp_tools_lay,
+                paint_tools_lay,
+                canvas_tools_lay,
+                gvb_tools_lay,
+                view_tools_lay,
+            ),
+        ):
+            section.add_content_layout(layout)
+
+        for section in (
+            operations_section,
+            languages_section,
+            rendering_section,
+            *tool_sections,
+        ):
+            self.sidebar_panel.add_section(section)
+        self.sidebar_panel.apply_saved_order()
+
+        right_layout.addWidget(right_scroll)
 
         right_widget = QtWidgets.QWidget()
         right_widget.setLayout(right_layout)
@@ -387,15 +691,27 @@ class WorkspaceMixin:
         splitter.setStretchFactor(1, 80)
         splitter.setStretchFactor(2, 10)
 
+        progress_row = QtWidgets.QHBoxLayout()
+        progress_row.addWidget(self.loading)
+        progress_row.addStretch()
+
         content_layout = QtWidgets.QVBoxLayout()
-        content_layout.addLayout(header_layout)
+        content_layout.addWidget(self.operations_top_widget)
+        content_layout.addLayout(progress_row)
         content_layout.addWidget(self.progress_bar)
         content_layout.addWidget(splitter)
 
-        content_layout.setStretchFactor(header_layout, 0)
+        content_layout.setStretchFactor(self.operations_top_widget, 0)
         content_layout.setStretchFactor(splitter, 1)
 
         content_widget.setLayout(content_layout)
+
+        # La barra di avanzamento resta sempre dove si trova; solo i pulsanti
+        # operativi possono essere spostati su richiesta.
+        settings = QSettings("ComicLabs", "ComicTranslate")
+        self._apply_operations_layout(
+            settings.value("ui/operations_in_sidebar", False, type=bool)
+        )
 
         return content_widget
 
@@ -409,3 +725,88 @@ class WorkspaceMixin:
         button.setCheckable(True) if checkable else button.setCheckable(False)
 
         return button
+
+    # --- Pulsanti operativi: barra superiore <-> barra laterale -------------
+
+    def _operation_widgets(self):
+        return [
+            self.hbutton_group,
+            self.operations_layout_switch,
+            self.webtoon_toggle,
+            self.manual_radio,
+            self.automatic_radio,
+            self.detect_all_button,
+            self.translate_button,
+            self.cancel_button,
+            self.batch_report_button,
+        ]
+
+    def set_operations_in_sidebar(self, checked: bool) -> None:
+        """Slot dello switch: sposta i controlli e ricorda la preferenza."""
+        in_side = bool(checked)
+        settings = QSettings("ComicLabs", "ComicTranslate")
+        settings.setValue("ui/operations_in_sidebar", in_side)
+        self._apply_operations_layout(in_side)
+
+    def _sync_operations_switch(self, in_side: bool) -> None:
+        button = self.operations_layout_switch
+        with QtCore.QSignalBlocker(button):
+            button.setChecked(in_side)
+            button.set_dayu_svg("arrow-left.svg" if in_side else "arrow-right.svg")
+        button.setToolTip(
+            self.tr("Riporta i pulsanti operativi nella barra superiore")
+            if in_side
+            else self.tr("Sposta i pulsanti operativi nella barra laterale destra")
+        )
+
+    def _apply_operations_layout(self, in_side: bool) -> None:
+        """Riparenta i controlli operativi nella barra scelta dall'utente."""
+        if getattr(self, "_operations_in_sidebar", None) == in_side:
+            self._sync_operations_switch(in_side)
+            return
+
+        self._operations_in_sidebar = in_side
+
+        if in_side:
+            self._side_mode_row.insertWidget(0, self.manual_radio)
+            self._side_mode_row.insertWidget(1, self.automatic_radio)
+            self._side_mode_row.addWidget(self.webtoon_toggle)
+            self._side_batch_row.addWidget(self.detect_all_button)
+            self._side_batch_row.addWidget(self.translate_button)
+            self._side_batch_status_row.addWidget(self.cancel_button)
+            self._side_batch_status_row.addWidget(self.batch_report_button)
+
+            # Rileva/Riconosci/Traduci, poi Segmenta/Pulisci/Renderizza.
+            for index, button in enumerate(
+                self.hbutton_group.get_button_group().buttons()
+            ):
+                self._side_pipeline_grid.addWidget(button, index // 3, index % 3)
+                button.setSizePolicy(
+                    QtWidgets.QSizePolicy.Policy.Expanding,
+                    QtWidgets.QSizePolicy.Policy.Fixed,
+                )
+            self._side_pipeline_layout.addWidget(self.operations_layout_switch)
+        else:
+            for button, policy in zip(
+                self.hbutton_group.get_button_group().buttons(),
+                self._pipeline_button_policies,
+            ):
+                button.setSizePolicy(policy)
+                self.hbutton_group.layout().addWidget(button)
+
+            header_layout = self.operations_top_widget.layout()
+            header_layout.insertWidget(0, self.hbutton_group)
+            header_layout.insertWidget(1, self.operations_layout_switch)
+            header_layout.insertWidget(3, self.webtoon_toggle)
+            header_layout.insertWidget(4, self.manual_radio)
+            header_layout.insertWidget(5, self.automatic_radio)
+            header_layout.insertWidget(6, self.detect_all_button)
+            header_layout.insertWidget(7, self.translate_button)
+            header_layout.insertWidget(8, self.cancel_button)
+            header_layout.insertWidget(9, self.batch_report_button)
+
+        self.operations_top_widget.setVisible(not in_side)
+        self._operations_section.setVisible(in_side)
+        for widget in self._operation_widgets():
+            widget.show()
+        self._sync_operations_switch(in_side)

@@ -218,6 +218,7 @@ class MClickSaveFileToolButton(MToolButton):
     """A Clickable tool button to browse and save files"""
 
     sig_file_changed = QtCore.Signal(str)
+    sig_save_with_choice = QtCore.Signal(str)
 
     def __init__(self, file_types=None, parent=None):
         super(MClickSaveFileToolButton, self).__init__(parent=parent)
@@ -230,6 +231,16 @@ class MClickSaveFileToolButton(MToolButton):
         self._file_types = file_types or []
         self._last_used_filter = ""
         self._last_directory = os.path.expanduser('~')  # Initialize with home directory
+        self._save_choice_handler = None
+        self._use_current_image_name = False
+
+    def set_save_choice_handler(self, handler):
+        """Se impostato, slot_save_file chiede prima all'utente cosa salvare."""
+        self._save_choice_handler = handler
+
+    def set_use_current_image_name(self, enabled: bool):
+        """Usa il nome del file corrente come nome suggerito nel dialog."""
+        self._use_current_image_name = bool(enabled)
 
     def get_file_types(self):
         return self._file_types
@@ -266,33 +277,84 @@ class MClickSaveFileToolButton(MToolButton):
         return ""
 
     def slot_save_file(self):
+        if self._save_choice_handler is not None:
+            # Chiedi prima all'utente se salvare la pagina corrente o tutte.
+            self.sig_save_with_choice.emit(self._get_suggested_filename())
+            return
+        self._do_show_save_dialog()
+
+    def trigger_save_dialog(self, suggested_filename=None):
+        self._do_show_save_dialog(suggested_filename)
+
+    def _get_suggested_filename(self):
+        """Nome della pagina corrente, come nella v2 (fallback: untitled)."""
+        parent_widget = self
+        comic_translate = None
+        while parent_widget:
+            parent_widget = parent_widget.parent()
+            if parent_widget and hasattr(parent_widget, 'curr_img_idx') and hasattr(parent_widget, 'image_files'):
+                comic_translate = parent_widget
+                break
+
+        current_file = None
+        if comic_translate and comic_translate.curr_img_idx >= 0:
+            current_idx = comic_translate.curr_img_idx
+            if current_idx < len(comic_translate.image_files):
+                current_file = comic_translate.image_files[current_idx]
+
+        if current_file:
+            base_name = os.path.basename(current_file)
+            name_without_ext, original_ext = os.path.splitext(base_name)
+            if original_ext.startswith('.'):
+                original_ext = original_ext[1:]
+
+            supported_extensions = []
+            for file_type in self._file_types:
+                if isinstance(file_type[1], list):
+                    supported_extensions.extend(file_type[1])
+                else:
+                    supported_extensions.append(file_type[1])
+
+            if original_ext.lower() in [ext.lower() for ext in supported_extensions]:
+                default_name = f"{name_without_ext}.{original_ext}"
+            else:
+                default_name = f"{name_without_ext}.{self._get_default_extension()}"
+        else:
+            default_name = f"untitled.{self._get_default_extension()}"
+
+        return os.path.join(self._last_directory, default_name)
+
+    def _do_show_save_dialog(self, suggested_filename=None):
         filter_string = self._create_filter_string()
-        default_name = f"untitled.{self._get_default_extension()}"
-        initial_dir = self._last_directory
-        
+
+        if suggested_filename is None:
+            if self._use_current_image_name:
+                suggested_filename = self._get_suggested_filename()
+            else:
+                suggested_filename = os.path.join(
+                    self._last_directory,
+                    f"untitled.{self._get_default_extension()}",
+                )
+
         file_name, selected_filter = QtWidgets.QFileDialog.getSaveFileName(
-            self, "Save File", os.path.join(initial_dir, default_name), filter_string,
+            self, "Save File", suggested_filename, filter_string,
             self._last_used_filter
         )
-        
+
         if file_name:
             self._last_used_filter = selected_filter
             self._path = file_name
             self._last_directory = os.path.dirname(file_name)
-            
-            # Extract the selected file type and its extensions
+
             selected_type = next((ft for ft in self._file_types if ft[0] in selected_filter), None)
             if selected_type:
                 valid_extensions = selected_type[1] if isinstance(selected_type[1], list) else [selected_type[1]]
-                
-                # Ensure correct extension
                 file_base, file_extension = os.path.splitext(file_name)
                 if file_extension[1:].lower() not in valid_extensions:
                     file_name = f"{file_base}.{valid_extensions[0]}"
-            
+
             self.sig_file_changed.emit(file_name)
         else:
-            # Even if the user cancels, update the last directory
             dialog = QtWidgets.QFileDialog()
             self._last_directory = dialog.directory().absolutePath()
 

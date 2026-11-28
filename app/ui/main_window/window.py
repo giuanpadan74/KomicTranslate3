@@ -1,3 +1,4 @@
+import os
 import sys
 if sys.platform == "win32":
     import ctypes
@@ -16,7 +17,10 @@ from app.ui.title_bar import CustomTitleBar, RESIZE_MARGIN
 from modules.utils.language_utils import register_target_language
 from .builders import MainWindowBuildersMixin
 from .frame import EdgeResizer
+from .gemini_browser import GeminiBrowserMixin
+from .operation_highlight import OperationHighlightMixin
 from .tools import ToolStateMixin
+from .view_toggles import ViewTogglesMixin
 
 if sys.platform == "win32":
     WM_NCHITTEST = 0x0084
@@ -54,8 +58,11 @@ if sys.platform == "win32":
 
 
 class ComicTranslateUI(
-    MainWindowBuildersMixin, 
-    ToolStateMixin, 
+    MainWindowBuildersMixin,
+    GeminiBrowserMixin,
+    ViewTogglesMixin,
+    OperationHighlightMixin,
+    ToolStateMixin,
     QtWidgets.QMainWindow
 ):
     def __init__(self, parent=None):
@@ -215,6 +222,7 @@ class ComicTranslateUI(
             self.save_browser,
             self.save_all_button,
             self.search_sidebar_button,
+            getattr(self, "comic_info_nav_button", None),
         ]
         for t in tools:
             if hasattr(t, "setVisible"):
@@ -223,8 +231,9 @@ class ComicTranslateUI(
         if hasattr(self, "title_bar"):
             self.title_bar.set_undo_redo_visible(visible)
             self.title_bar.set_autosave_visible(visible)
-            if hasattr(self.title_bar, "webtoon_toggle"):
-                self.title_bar.webtoon_toggle.setVisible(visible)
+        # I controlli operativi (compreso webtoon_toggle) stanno nel
+        # main_content_widget: vengono nascosti insieme allo stack, senza
+        # bisogno di un setVisible esplicito.
 
     def _set_active_nav_button(self, page: str) -> None:
         page_to_button = {
@@ -268,6 +277,160 @@ class ComicTranslateUI(
             self._set_document_tools_visible(True)
             self._center_stack.setCurrentWidget(self.main_content_widget)
             self._set_active_nav_button("home")
+
+    def show_history_page(self):
+        """Mostra un dialog popup con il contenuto del file history.txt come mini editor"""
+        dialog = QtWidgets.QDialog(self)
+        dialog.setWindowTitle(self.tr("History"))
+        dialog.setModal(True)
+        dialog.resize(700, 500)
+
+        layout = QtWidgets.QVBoxLayout(dialog)
+
+        # Toolbar per i pulsanti di formattazione (inizialmente nascosta)
+        toolbar_layout = QtWidgets.QHBoxLayout()
+
+        bold_button = QtWidgets.QPushButton(self.tr("Grassetto"))
+        bold_button.setCheckable(True)
+        bold_button.setVisible(False)
+
+        italic_button = QtWidgets.QPushButton(self.tr("Corsivo"))
+        italic_button.setCheckable(True)
+        italic_button.setVisible(False)
+
+        underline_button = QtWidgets.QPushButton(self.tr("Sottolineato"))
+        underline_button.setCheckable(True)
+        underline_button.setVisible(False)
+
+        toolbar_layout.addWidget(bold_button)
+        toolbar_layout.addWidget(italic_button)
+        toolbar_layout.addWidget(underline_button)
+        toolbar_layout.addStretch()
+
+        layout.addLayout(toolbar_layout)
+
+        # Text area per mostrare/modificare il contenuto del file
+        text_edit = QtWidgets.QTextEdit()
+        text_edit.setReadOnly(True)
+        text_edit.setFont(QtGui.QFont("Consolas", 10))
+
+        # history.txt si trova nella radice del progetto (4 livelli sopra window.py)
+        history_file_path = os.path.join(
+            os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(__file__)))),
+            "history.txt",
+        )
+        try:
+            with open(history_file_path, "r", encoding="utf-8") as file:
+                text_edit.setPlainText(file.read())
+        except FileNotFoundError:
+            text_edit.setPlainText(self.tr("File history.txt non trovato."))
+        except Exception as e:
+            text_edit.setPlainText(self.tr(f"Errore nella lettura del file: {str(e)}"))
+
+        layout.addWidget(text_edit)
+
+        # Variabile per tracciare la modalità edit
+        edit_mode = False
+
+        def toggle_edit_mode():
+            nonlocal edit_mode
+            if not edit_mode:
+                # Richiedi password
+                password, ok = QtWidgets.QInputDialog.getText(
+                    dialog,
+                    self.tr("Password richiesta"),
+                    self.tr("Inserisci la password per modificare:"),
+                    QtWidgets.QLineEdit.EchoMode.Password,
+                )
+
+                if ok and password == "kiffone":
+                    edit_mode = True
+                    text_edit.setReadOnly(False)
+                    edit_button.setText(self.tr("Salva"))
+
+                    # Mostra i pulsanti di formattazione
+                    bold_button.setVisible(True)
+                    italic_button.setVisible(True)
+                    underline_button.setVisible(True)
+
+                elif ok:
+                    QtWidgets.QMessageBox.warning(
+                        dialog, self.tr("Errore"), self.tr("Password errata!")
+                    )
+            else:
+                # Salva le modifiche
+                try:
+                    with open(history_file_path, "w", encoding="utf-8") as file:
+                        file.write(text_edit.toPlainText())
+                    QtWidgets.QMessageBox.information(
+                        dialog, self.tr("Successo"), self.tr("File salvato con successo!")
+                    )
+                except Exception as e:
+                    QtWidgets.QMessageBox.critical(
+                        dialog, self.tr("Errore"), self.tr(f"Errore nel salvataggio: {str(e)}")
+                    )
+
+                edit_mode = False
+                text_edit.setReadOnly(True)
+                edit_button.setText(self.tr("Modifica"))
+
+                # Nascondi i pulsanti di formattazione
+                bold_button.setVisible(False)
+                italic_button.setVisible(False)
+                underline_button.setVisible(False)
+
+        def apply_bold():
+            if edit_mode:
+                cursor = text_edit.textCursor()
+                if cursor.hasSelection():
+                    char_format = cursor.charFormat()
+                    char_format.setFontWeight(
+                        QtGui.QFont.Bold
+                        if char_format.fontWeight() != QtGui.QFont.Bold
+                        else QtGui.QFont.Normal
+                    )
+                    cursor.mergeCharFormat(char_format)
+                    text_edit.setTextCursor(cursor)
+
+        def apply_italic():
+            if edit_mode:
+                cursor = text_edit.textCursor()
+                if cursor.hasSelection():
+                    char_format = cursor.charFormat()
+                    char_format.setFontItalic(not char_format.fontItalic())
+                    cursor.mergeCharFormat(char_format)
+                    text_edit.setTextCursor(cursor)
+
+        def apply_underline():
+            if edit_mode:
+                cursor = text_edit.textCursor()
+                if cursor.hasSelection():
+                    char_format = cursor.charFormat()
+                    char_format.setFontUnderline(not char_format.fontUnderline())
+                    cursor.mergeCharFormat(char_format)
+                    text_edit.setTextCursor(cursor)
+
+        # Connetti i pulsanti di formattazione
+        bold_button.clicked.connect(apply_bold)
+        italic_button.clicked.connect(apply_italic)
+        underline_button.clicked.connect(apply_underline)
+
+        # Pulsanti in basso
+        button_layout = QtWidgets.QHBoxLayout()
+
+        edit_button = QtWidgets.QPushButton(self.tr("Modifica"))
+        edit_button.clicked.connect(toggle_edit_mode)
+        button_layout.addWidget(edit_button)
+
+        button_layout.addStretch()
+
+        close_button = QtWidgets.QPushButton(self.tr("Chiudi"))
+        close_button.clicked.connect(dialog.accept)
+        button_layout.addWidget(close_button)
+
+        layout.addLayout(button_layout)
+
+        dialog.exec()
 
     def resizeEvent(self, event: QtGui.QResizeEvent) -> None:  # type: ignore[override]
         super().resizeEvent(event)

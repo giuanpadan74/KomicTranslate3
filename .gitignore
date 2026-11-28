@@ -24,3 +24,10 @@ demo_*.py
 benchmarks/
 
 scripts
+
+# Build artifacts (generated locally by crea_setup.bat / PyInstaller / GitHub Actions)
+dist/
+build_exe/
+Backups/
+avvia.exe
+KomicTranslate3_*.spec

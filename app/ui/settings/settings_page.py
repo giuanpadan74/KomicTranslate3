@@ -133,6 +133,16 @@ class SettingsPage(QtWidgets.QWidget):
         # their visible labels may change at any time.
         return combo.currentData() or combo.currentText()
 
+    def get_txt_prompt(self, t_lang: str = "English") -> str:
+        """Prompt di traduzione salvato nelle impostazioni (con {t_lang} risolto)."""
+        getter = getattr(self.ui, "get_txt_prompt", None)
+        if callable(getter):
+            text = getter(t_lang)
+            if isinstance(text, str) and text.strip():
+                return text
+        from .tools_page import TXT_PROMPT_DEFAULT
+        return TXT_PROMPT_DEFAULT.replace("{t_lang}", t_lang)
+
     def is_gpu_enabled(self):
         if not is_gpu_available():
             return False

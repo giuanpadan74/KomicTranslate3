@@ -4,6 +4,7 @@ import numpy as np
 from app.path_materialization import ensure_path_materialized
 from .text_item import TextBlockItem
 from .text.text_item_properties import TextItemProperties
+from .svg_item import SvgItem
 
 class ImageSaveRenderer:
     def __init__(self, image: np.ndarray):
@@ -65,6 +66,13 @@ class ImageSaveRenderer:
             text_item.update()
 
             self.scene.addItem(text_item)
+
+        # Forme SVG della sezione Canvas: vanno nel PNG esportato.
+        for data in state.get('svg_items_state', []):
+            try:
+                self.scene.addItem(SvgItem.from_state(data))
+            except Exception:
+                continue
 
     def add_spanning_text_items(self, viewer_state, page_idx, main_page):
         """

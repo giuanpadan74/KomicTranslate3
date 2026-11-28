@@ -32,6 +32,10 @@ class TextItemProperties:
     height: Optional[float] = None
     vertical: bool = False
     
+    # Link al blocco di origine (centro del balloon), usato per ritrovarlo
+    # dopo la centratura della casella.
+    block_center: Optional[tuple] = None
+
     # Advanced properties
     selection_outlines: list = field(default_factory=list)
             
@@ -98,9 +102,12 @@ class TextItemProperties:
         props.height = data.get('height')
         props.vertical = data.get('vertical', False)
         
+        # Link al blocco
+        props.block_center = data.get('block_center')
+
         # Advanced
         props.selection_outlines = data.get('selection_outlines', [])
-        
+
         return props
     
     @classmethod
@@ -136,9 +143,12 @@ class TextItemProperties:
         props.height = item.boundingRect().height()
         props.vertical = getattr(item, 'vertical', False)
         
+        # Link al blocco
+        props.block_center = getattr(item, 'block_center', None)
+
         # Advanced properties
         props.selection_outlines = getattr(item, 'selection_outlines', []).copy()
-        
+
         return props
     
     def to_dict(self) -> dict:
@@ -164,6 +174,7 @@ class TextItemProperties:
             'width': self.width,
             'height': self.height,
             'vertical': self.vertical,
+            'block_center': self.block_center,
             'selection_outlines': self.selection_outlines,
         }
 

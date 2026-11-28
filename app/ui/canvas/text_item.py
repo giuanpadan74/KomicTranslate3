@@ -43,6 +43,8 @@ class TextBlockItem(QGraphicsTextItem):
     item_deselected = Signal()
     text_highlighted = Signal(dict)
     change_undo = Signal(TextBlockState, TextBlockState)
+    # Emesso a fine ridimensionamento quando la casella e' stata allargata.
+    resize_widened = Signal(object)
     
     def __init__(self, 
              text = "", 
@@ -674,6 +676,16 @@ class TextBlockItem(QGraphicsTextItem):
     def init_resize(self, scene_pos: QPointF):
         self.resizing = True
         self.resize_start = scene_pos
+        # Larghezza iniziale: serve per capire se il trascinamento ha
+        # effettivamente allargato la casella (e non solo ristretto/ruotato).
+        self._resize_initial_width = self.boundingRect().width()
+
+    def finish_resize(self):
+        """Chiamata a fine trascinamento: notifica un eventuale allargamento."""
+        initial_width = getattr(self, '_resize_initial_width', None)
+        self._resize_initial_width = None
+        if initial_width is not None and self.boundingRect().width() > initial_width + 0.5:
+            self.resize_widened.emit(self)
 
     def init_rotation(self, scene_pos):
         self.rotating = True

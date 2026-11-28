@@ -220,6 +220,30 @@ class DeleteBoxesCommand(QUndoCommand, RectCommandBase):
         if self.txt_item_prp and not self.find_matching_txt_item(self.scene, self.txt_item_prp):
             text_item = self.create_new_txt_item(self.txt_item_prp, self.viewer)
 
+class DeleteFreeTextItemCommand(QUndoCommand):
+    """Cancella una casella di testo libera (Tastiera, senza blocco OCR)."""
+
+    def __init__(self, viewer, text_item):
+        super().__init__()
+        self.viewer = viewer
+        self.scene = viewer._scene
+        self.item = text_item
+
+    def redo(self):
+        if self.item.scene() is self.scene:
+            self.scene.removeItem(self.item)
+        if self.item in self.viewer.text_items:
+            self.viewer.text_items.remove(self.item)
+        self.scene.update()
+
+    def undo(self):
+        if self.item.scene() is not self.scene:
+            self.scene.addItem(self.item)
+        if self.item not in self.viewer.text_items:
+            self.viewer.text_items.append(self.item)
+        self.scene.update()
+
+
 class AddTextItemCommand(QUndoCommand, RectCommandBase):
     def __init__(self, main_page, text_item):
         super().__init__()
@@ -272,6 +296,10 @@ class ReplaceDetectedBlocksCommand(QUndoCommand):
             return
 
         state["blk_list"] = self._copy_blocks(blocks)
+        # Un rilevamento manuale produce comunque caselle "rilevate": il batch
+        # puo' riusarle e non deve considerarle modificate a mano.
+        state["detection_completed"] = True
+        state["blocks_edited"] = False
         viewer_state = state.setdefault("viewer_state", {})
         viewer_state["rectangles"] = self._serialize_rectangles(blocks)
 

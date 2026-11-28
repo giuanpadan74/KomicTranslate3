@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import imkit as imk
 import numpy as np
 from typing import TYPE_CHECKING, List
@@ -17,6 +18,7 @@ from app.thread_worker import GenericWorker
 from app.path_materialization import ensure_path_materialized
 from app.controllers.psd_importer import ImportedPsdPage, import_psd_files, prepare_psd_font_catalog
 from app.controllers.psd_support import require_photoshopapi
+from app.controllers.text_centering import center_text_item_on_block, find_block_for_item
 from modules.utils.language_utils import to_canonical_language_name, to_ui_language_label
 
 if TYPE_CHECKING:
@@ -290,12 +292,18 @@ class ImageStateController:
     def clear_state(self):
         # Clear existing image data
         self.main.setWindowTitle("Project1.ctpr[*]")
+        if hasattr(self.main, "clear_operation_highlights"):
+            self.main.clear_operation_highlights()
+        self.main._current_manual_operation = None
         self._close_transient_skip_notice()
         self._hide_active_page_skip_error()
         self._page_skip_errors.clear()
         self._suppress_dismiss_message_ids.clear()
         self.main.batch_report_ctrl.clear_latest_batch_report()
+        if hasattr(self.main, "reset_batch_action_gate"):
+            self.main.reset_batch_action_gate()
         self.main.image_files = []
+        self.main.comic_info = {}
         self.main.image_states.clear()
         self.main.image_data.clear()
         self.main.image_history.clear()
@@ -307,8 +315,21 @@ class ImageStateController:
         self.main.s_text_edit.clear()
         self.main.t_text_edit.clear()
         self.main.image_viewer.clear_text_items()
+        self.main.image_viewer.hide_original_overlay()
+        if hasattr(self.main, "original_button"):
+            self.main._set_original_button_checked(False)
+            self.main.original_button.setEnabled(False)
+        if hasattr(self.main, "toggle_text_boxes_button"):
+            self.main.toggle_text_boxes_button.setEnabled(False)
+            self.main.image_viewer.text_boxes_hidden = False
+        if hasattr(self.main, "markers_button"):
+            self.main.image_viewer.set_detected_boxes_highlight(False)
+            self.main._set_markers_button_checked(False)
+            self.main.markers_button.setEnabled(False)
         self.main.loaded_images = []
         self.main.in_memory_history.clear()
+        for stack in list(self.main.undo_stacks.values()):
+            self.main.undo_group.removeStack(stack)
         self.main.undo_stacks.clear()
         self.main.image_patches.clear()
         self.main.in_memory_patches.clear()
@@ -494,6 +515,8 @@ class ImageStateController:
                     new_index = self.main.image_files.index(path)
                     im = self.load_image(path)
                     self.display_image_from_loaded(im, new_index, False)
+                if hasattr(self.main, "reset_batch_action_gate"):
+                    self.main.reset_batch_action_gate()
                 self.main.mark_project_dirty()
 
             self.main.run_threaded(
@@ -530,6 +553,10 @@ class ImageStateController:
             self.main.page_list.blockSignals(False)
             self.main.page_list.setCurrentRow(0)
             self.main.loaded_images.append(self.main.image_files[0])
+            # QUndoGroup.addStack() does not pick an active stack; without this
+            # the first page has no active undo stack until navigation happens.
+            self.main.curr_img_idx = 0
+            self.main.ensure_active_undo_stack()
         else:
             self.main.image_viewer.clear_scene()
 
@@ -911,6 +938,10 @@ class ImageStateController:
                     pass
                 self.refresh_page_list()
 
+        # Removing a page can remove the active undo stack; restore one for the
+        # page that is now current (webtoon mode does not call display_image()).
+        self.main.ensure_active_undo_stack()
+
         # If the project has been emptied via deletion, drop stale crash recovery data.
         if not self.main.image_files:
             self.main.project_ctrl.clear_recovery_checkpoint()
@@ -994,7 +1025,7 @@ class ImageStateController:
             # Push the command to the appropriate stack
             command = SetImageCommand(self.main, file_path, rgb_img)
             if push:
-                self.main.undo_group.activeStack().push(command)
+                self.main.push_command(command)
             else:
                 command.redo()
 
@@ -1033,6 +1064,63 @@ class ImageStateController:
             final_rgb = self.main.image_viewer.get_image_array(paint_all=True)
 
         imk.write_image(file_path, final_rgb)
+
+    def save_all_output_name(self, index: int, file_path: str) -> str:
+        """Nome di output per il salvataggio multiplo (come nella v2)."""
+        basename = os.path.basename(file_path)
+        stem, ext = os.path.splitext(basename)
+
+        # Le pagine degli archivi hanno path lazy numerici: recuperiamo
+        # l'etichetta dell'archivio per produrre un nome leggibile.
+        label = None
+        try:
+            label = self.main.file_handler.get_prepared_source_label(file_path)
+        except Exception:
+            pass
+        if label and stem.isdigit():
+            stem = f"{label}_page{int(stem):03d}"
+
+        stem = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._-")
+        if not stem:
+            stem = f"page_{index + 1:04d}"
+        return f"{stem}{ext.lower() or '.png'}"
+
+    def save_all_images(self, output_dir: str, overwrite_all: bool, states: dict):
+        """Salva tutte le pagine come file immagine separati (worker thread)."""
+        from app.ui.canvas.save_renderer import ImageSaveRenderer
+
+        success_count = 0
+        errors: list[str] = []
+
+        temp_main_page_context = None
+        if getattr(self.main, "webtoon_mode", False):
+            temp_main_page_context = type("TempMainPage", (object,), {
+                "image_files": self.main.image_files,
+                "image_states": states,
+            })()
+
+        for index, file_path in enumerate(self.main.image_files):
+            output_path = os.path.join(
+                output_dir, self.save_all_output_name(index, file_path)
+            )
+            if os.path.exists(output_path) and not overwrite_all:
+                continue
+            try:
+                ensure_path_materialized(file_path)
+                rgb_img = self.main.load_image(file_path)
+                renderer = ImageSaveRenderer(rgb_img)
+                viewer_state = (states.get(file_path) or {}).get("viewer_state", {})
+                renderer.apply_patches(self.main.image_patches.get(file_path, []))
+                if temp_main_page_context is not None:
+                    renderer.add_state_to_image(viewer_state, index, temp_main_page_context)
+                else:
+                    renderer.add_state_to_image(viewer_state)
+                renderer.save_image(output_path)
+                success_count += 1
+            except Exception as e:
+                errors.append(f"Pagina {index + 1}: {e}")
+
+        return success_count, errors
 
     def save_image_state(self, file: str):
         # For regular mode only
@@ -1148,6 +1236,16 @@ class ImageStateController:
             viewer.setUpdatesEnabled(True)
             viewer.viewport().update()
 
+        # Sync dei pulsanti di vista (porting v2).
+        if hasattr(self.main, "original_button"):
+            self.main.original_button.setEnabled(True)
+            self.main._set_original_button_checked(False)
+        if hasattr(self.main, "sync_toggle_text_boxes_label"):
+            self.main.sync_toggle_text_boxes_label()
+        if hasattr(self.main, "markers_button"):
+            self.main.markers_button.setEnabled(True)
+            self.main.set_detected_boxes_highlight_from_flag()
+
         if needs_default_fit:
             viewer.resetTransform()
             viewer.fitInView()
@@ -1247,7 +1345,14 @@ class ImageStateController:
             self.main.blk_list = stored_blk_list.copy() if stored_blk_list else []
 
             for data in viewer_state.get('text_items_state', []):
-                viewer.add_text_item(data)
+                item = viewer.add_text_item(data)
+                # Centratura automatica anche per il render multipagina/batch.
+                blk = find_block_for_item(item, self.main.blk_list)
+                if blk is not None:
+                    center_text_item_on_block(item, blk)
+
+            if hasattr(self.main, "center_text_button") and viewer.text_items:
+                self.main.center_text_button.setEnabled(True)
 
             if viewer_state.get('push_to_stack', False):
                 stack = self.main.undo_stacks.get(file_path)
@@ -1338,7 +1443,7 @@ class ImageStateController:
 
     def apply_inpaint_patches(self, patches):
         command = PatchInsertCommand(self.main, patches, self.main.image_files[self.main.curr_img_idx])
-        self.main.undo_group.activeStack().push(command)
+        self.main.push_command(command)
 
     def cleanup(self):
         """Clean up resources, including the lazy loader."""

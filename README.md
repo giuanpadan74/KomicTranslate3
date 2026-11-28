@@ -1,5 +1,14 @@
 # Comic Translate
-English | [한국어](docs/README_ko.md) | [Français](docs/README_fr.md) | [简体中文](docs/README_zh-CN.md)
+
+> 🍴 **This repository is the KomicTranslate3 fork** of [ogkalu2/comic-translate](https://github.com/ogkalu2/comic-translate).
+> It adds browser-driven OCR/translation without API keys, painting & SVG tools, a full ComicInfo editor, a reorderable workspace and ready-made installers.
+> 📖 [🇬🇧 Fork feature guide](docs/FORK_EN.md) · [🇮🇹 Guida alle funzionalità del fork](docs/FORK_IT.md) · [📢 Community announcement](docs/ANNOUNCEMENT.md)
+>
+> 🍴 **Questo repository è il fork KomicTranslate3** di [ogkalu2/comic-translate](https://github.com/ogkalu2/comic-translate).
+> Aggiunge OCR/traduzione via browser senza chiavi API, strumenti Painting/SVG, editor ComicInfo completo, workspace riordinabile e installer pronti.
+> 📖 [🇬🇧 Fork feature guide](docs/FORK_EN.md) · [🇮🇹 Guida alle funzionalità del fork](docs/FORK_IT.md) · [📢 Annuncio per la community](docs/ANNOUNCEMENT.md)
+
+English | [Italiano](docs/FORK_IT.md) | [한국어](docs/README_ko.md) | [Français](docs/README_fr.md) | [简体中文](docs/README_zh-CN.md)
 
 <img src="https://i.imgur.com/QUVK6mK.png">
 

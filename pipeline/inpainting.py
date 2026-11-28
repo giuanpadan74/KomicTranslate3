@@ -956,7 +956,7 @@ class InpaintingHandler:
             self.main_page.image_viewer.drawing_manager.clear_brush_strokes_in_scene_rects(painted_rects)
         else:
             self.main_page.image_viewer.clear_brush_strokes()
-        self.main_page.undo_group.activeStack().endMacro()  
+        self.main_page.end_undo_macro()
         # get_best_render_area(self.main_page.blk_list, original_image, inpainted)    
 
     def get_inpainted_patches(self, mask: np.ndarray, inpainted_image: np.ndarray):

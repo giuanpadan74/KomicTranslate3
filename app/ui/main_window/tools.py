@@ -19,11 +19,17 @@ class ToolStateMixin:
         else:
             self.set_tool(None)
 
+    def toggle_tastiera_tool(self):
+        if self.tastiera_button.isChecked():
+            self.set_tool("tastiera")
+        else:
+            self.set_tool(None)
+
     def toggle_brush_tool(self):
         if self.brush_button.isChecked():
             self.set_tool("brush")
             size = self.image_viewer.brush_size
-            self.set_slider_size(size)
+            self.sync_brush_eraser_size(size)
         else:
             self.set_tool(None)
 
@@ -31,14 +37,71 @@ class ToolStateMixin:
         if self.eraser_button.isChecked():
             self.set_tool("eraser")
             size = self.image_viewer.eraser_size
-            self.set_slider_size(size)
+            self.sync_brush_eraser_size(size)
         else:
             self.set_tool(None)
 
-    def set_slider_size(self, size: int):
-        self.brush_eraser_slider.blockSignals(True)
-        self.brush_eraser_slider.setValue(size)
-        self.brush_eraser_slider.blockSignals(False)
+    def toggle_pen_tool(self):
+        if self.pen_button.isChecked():
+            self.set_tool("pen")
+            size = self.image_viewer.pen_size
+            if hasattr(self, "pen_size_spinbox"):
+                self.pen_size_spinbox.blockSignals(True)
+                self.pen_size_spinbox.setValue(size)
+                self.pen_size_spinbox.blockSignals(False)
+        else:
+            self.set_tool(None)
+
+    def toggle_bucket_tool(self):
+        if self.bucket_button.isChecked():
+            self.set_tool("bucket")
+        else:
+            self.set_tool(None)
+
+    def toggle_svg_tool(self):
+        if self.svg_button.isChecked():
+            self.set_tool("svg")
+        else:
+            self.set_tool(None)
+
+    def _on_painting_color_changed(self, color):
+        """Colore condiviso da penna e secchiello."""
+        self.image_viewer.painting_color = color
+
+    def _on_pen_size_changed(self, value):
+        self.set_pen_size(value)
+
+    def _on_bucket_tolerance_changed(self, value):
+        self.image_viewer.bucket_fill_tolerance = value
+
+    def set_pen_size(self, size: int):
+        self.image_viewer.pen_size = size
+        if self.image_viewer.hasPhoto():
+            image = self.image_viewer.get_image_array()
+            if image is not None:
+                h, w = image.shape[:2]
+                scaled_size = self.scale_size(size, w, h)
+                self.image_viewer.drawing_manager.set_pen_size(size, scaled_size)
+                if self.image_viewer.current_tool == "pen":
+                    self.image_viewer.setCursor(
+                        self.image_viewer.drawing_manager.pen_cursor
+                    )
+        if hasattr(self, "pen_size_spinbox") and self.pen_size_spinbox.value() != size:
+            self.pen_size_spinbox.blockSignals(True)
+            self.pen_size_spinbox.setValue(size)
+            self.pen_size_spinbox.blockSignals(False)
+
+    def sync_brush_eraser_size(self, size: int):
+        self.brush_eraser_size_combo.blockSignals(True)
+        self.brush_eraser_size_combo.setCurrentText(str(size))
+        self.brush_eraser_size_combo.blockSignals(False)
+
+    def set_brush_eraser_size_from_combo(self, text: str):
+        try:
+            size = int(text)
+        except (TypeError, ValueError):
+            return
+        self.set_brush_eraser_size(size)
 
     def set_tool(self, tool_name: str):
         self.image_viewer.unsetCursor()

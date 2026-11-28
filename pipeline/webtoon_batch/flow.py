@@ -8,7 +8,9 @@ from typing import TYPE_CHECKING, Dict, List, Optional, Tuple
 import numpy as np
 from PIL import Image, UnidentifiedImageError
 
+from app.controllers.single_pass import run_single_pass, use_single_pass
 from app.path_materialization import ensure_path_materialized
+from modules.browser_sites import resolve_key
 from modules.utils.textblock import sort_blk_list
 from modules.detection.heuristic_lines import annotate_blocks_with_heuristic_lines
 from modules.utils.language_utils import to_canonical_language_name
@@ -658,16 +660,9 @@ class FlowMixin:
                 ocr_affected_paths = [current_record["path"]]
                 if split_owned_blocks and next_record is not None:
                     ocr_affected_paths.append(next_record["path"])
-                self._run_ocr_on_blocks(
-                    ocr_image,
-                    ocr_blocks,
-                    source_lang,
-                    ocr_affected_paths,
-                    reason="OCR",
-                    sort_after=False,
-                )
-
-                self._emit_progress(current_record["selected_index"], total_images, 7, False)
+                settings_page = self.main_page.settings_page
+                translator_key = settings_page.get_tool_selection("translator")
+                site_key = resolve_key(translator_key)
                 target_lang = page_state.get(
                     "target_lang",
                     to_canonical_language_name(
@@ -675,13 +670,50 @@ class FlowMixin:
                         self.main_page.lang_mapping,
                     ),
                 )
-                self._run_translation_on_blocks(
-                    image=current_record["image"],
-                    blocks=ocr_blocks,
-                    source_lang=source_lang,
-                    target_lang=target_lang,
-                    image_path=current_record["path"],
-                )
+
+                single_pass_done = False
+                if ocr_blocks and use_single_pass(settings_page, ocr_blocks, site_key):
+                    # Stessa chiamata per OCR e traduzione sulla pagina virtuale.
+                    target_en = self.main_page.lang_mapping.get(target_lang, target_lang)
+                    try:
+                        ocr_blocks, stats, timings = run_single_pass(
+                            ocr_image, ocr_blocks, source_lang, target_en, site_key
+                        )
+                        single_pass_done = True
+                        if not any(
+                            (getattr(b, "text", "") or "").strip()
+                            or (getattr(b, "translation", "") or "").strip()
+                            for b in ocr_blocks
+                        ):
+                            raise RuntimeError("Single-pass senza testo ne' traduzioni")
+                        logger.info(
+                            "Webtoon single-pass completato: blocchi=%s mancanti=%s",
+                            timings.get("n_blocks"), len(stats.get("missing", [])),
+                        )
+                    except Exception as error:  # noqa: BLE001 - browser best-effort
+                        err_msg = self._extract_error_message(error, context="translation")
+                        logger.exception("Webtoon single-pass fallito: %s", err_msg)
+                        for path in ocr_affected_paths:
+                            self.main_page.image_skipped.emit(path, "Translator", err_msg)
+                else:
+                    self._run_ocr_on_blocks(
+                        ocr_image,
+                        ocr_blocks,
+                        source_lang,
+                        ocr_affected_paths,
+                        reason="OCR",
+                        sort_after=False,
+                    )
+
+                self._emit_progress(current_record["selected_index"], total_images, 7, False)
+                if not single_pass_done:
+                    self._run_translation_on_blocks(
+                        image=current_record["image"],
+                        blocks=ocr_blocks,
+                        source_lang=source_lang,
+                        target_lang=target_lang,
+                        image_path=current_record["path"],
+                    )
 
                 progress_patch_paths = {current_record["path"]}
                 self._emit_progress(current_record["selected_index"], total_images, 4, False)

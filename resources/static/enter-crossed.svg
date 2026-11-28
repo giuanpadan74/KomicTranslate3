@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none">
+  <!-- Return arrow: line right, down, arrow left -->
+  <path d="M4 7H14V17H9" stroke="#555555" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M12 14L9 17L12 20" stroke="#555555" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Slash: remove line breaks -->
+  <path d="M4 4L20 20" stroke="#d32f2f" stroke-width="2" stroke-linecap="round"/>
+</svg>

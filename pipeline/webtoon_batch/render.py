@@ -12,6 +12,7 @@ from app.path_materialization import ensure_path_materialized
 from app.ui.canvas.save_renderer import ImageSaveRenderer
 from app.ui.canvas.text.text_item_properties import TextItemProperties
 from app.ui.canvas.text_item import OutlineInfo, OutlineType
+from app.controllers.text_centering import block_center, centered_position
 from modules.rendering.render import get_best_render_area, is_vertical_block, pyside_word_wrap
 from modules.utils.image_utils import get_smart_text_color
 from modules.utils.language_utils import get_language_code, is_no_space_lang
@@ -163,7 +164,7 @@ class RenderMixin:
                 bold=bold,
                 italic=italic,
                 underline=underline,
-                position=(x1, y1),
+                position=centered_position(block, rendered_width, rendered_height),
                 rotation=block.angle,
                 scale=1.0,
                 transform_origin=block.tr_origin_point if block.tr_origin_point else (0, 0),
@@ -171,6 +172,7 @@ class RenderMixin:
                 height=rendered_height,
                 direction=direction,
                 vertical=vertical,
+                block_center=block_center(block),
                 selection_outlines=[
                     OutlineInfo(
                         0,

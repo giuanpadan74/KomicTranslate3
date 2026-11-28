@@ -13,6 +13,7 @@ from .drawing_manager import DrawingManager
 from .webtoons.webtoon_manager import LazyWebtoonManager
 from .interaction_manager import InteractionManager
 from .event_handler import EventHandler
+from .svg_item import SvgItem
 
 
 class ImageViewer(QGraphicsView):
@@ -23,6 +24,8 @@ class ImageViewer(QGraphicsView):
     command_emitted = Signal(QtGui.QUndoCommand)
     connect_rect_item = Signal(MoveableRectItem)
     connect_text_item =  Signal(TextBlockItem)
+    # Tastiera: click sull'immagine mentre il tool e' attivo.
+    tastiera_place_requested = Signal(object)
     page_changed = Signal(int)
     clear_text_edits = Signal()
 
@@ -72,7 +75,13 @@ class ImageViewer(QGraphicsView):
         # Item lists
         self.rectangles: list[MoveableRectItem] = []
         self.text_items: list[TextBlockItem] = []
+        self.svg_items: list[SvgItem] = []
         self.selected_rect: MoveableRectItem = None
+
+        # View toggles (porting dalla v2)
+        self.text_boxes_hidden = False
+        self._detected_boxes_highlight = False
+        self._original_overlay = None
         
         # Box drawing state
         self.start_point: QPointF = None
@@ -148,6 +157,71 @@ class ImageViewer(QGraphicsView):
                 self.scale(factor, factor)
                 self.centerOn(rect.center())
 
+    def _fit_target_rect(self) -> QRectF:
+        """Rettangolo dell'immagine da adattare (anche in modalità webtoon)."""
+        if self.webtoon_mode:
+            items = self.webtoon_manager.image_items
+            for i in range(len(self.webtoon_manager.image_file_paths)):
+                if i in items:
+                    item = items[i]
+                    return QRectF(item.pos(), item.boundingRect().size())
+            y_pos = self.webtoon_manager.image_positions[0] if self.webtoon_manager.image_positions else 100
+            height = self.webtoon_manager.image_heights[0] if self.webtoon_manager.image_heights else 1000
+            return QRectF(0, y_pos, self.webtoon_manager.webtoon_width, height)
+        return self.photo.boundingRect()
+
+    def fit_to_width(self):
+        """Adatta l'immagine alla massima larghezza possibile."""
+        try:
+            if not self.hasPhoto():
+                return
+            rect = self._fit_target_rect()
+            if rect.isNull():
+                return
+            self.setSceneRect(rect)
+            unity = self.transform().mapRect(QRectF(0, 0, 1, 1))
+            if unity.width() > 0 and unity.height() > 0:
+                self.scale(1 / unity.width(), 1 / unity.height())
+                viewrect = self.viewport().rect()
+                scenerect = self.transform().mapRect(rect)
+                if scenerect.width() > 0:
+                    factor = viewrect.width() / scenerect.width()
+                    self.scale(factor, factor)
+                    self.centerOn(rect.center())
+        except Exception as e:
+            print(f"Error in fit_to_width: {str(e)}")
+
+    def fit_to_height(self):
+        """Adatta l'immagine alla massima altezza possibile."""
+        try:
+            if not self.hasPhoto():
+                return
+            rect = self._fit_target_rect()
+            if rect.isNull():
+                return
+            self.setSceneRect(rect)
+            unity = self.transform().mapRect(QRectF(0, 0, 1, 1))
+            if unity.width() > 0 and unity.height() > 0:
+                self.scale(1 / unity.width(), 1 / unity.height())
+                viewrect = self.viewport().rect()
+                scenerect = self.transform().mapRect(rect)
+                if scenerect.height() > 0:
+                    factor = viewrect.height() / scenerect.height()
+                    self.scale(factor, factor)
+                    self.centerOn(rect.center())
+        except Exception as e:
+            print(f"Error in fit_to_height: {str(e)}")
+
+    def scroll_up(self):
+        """Scorre l'immagine verso l'alto."""
+        step = self.viewport().height() // 4
+        self.verticalScrollBar().setValue(self.verticalScrollBar().value() - step)
+
+    def scroll_down(self):
+        """Scorre l'immagine verso il basso."""
+        step = self.viewport().height() // 4
+        self.verticalScrollBar().setValue(self.verticalScrollBar().value() + step)
+
     def set_tool(self, tool: str):
         self.current_tool = tool
         if tool == 'pan':
@@ -157,8 +231,20 @@ class ImageViewer(QGraphicsView):
             if tool == 'brush':
                 cursor = self.drawing_manager.brush_cursor
             else:
-                cursor =  self.drawing_manager.eraser_cursor
+                cursor = self.drawing_manager.eraser_cursor
             self.setCursor(cursor)
+        elif tool == 'pen':
+            self.setDragMode(QGraphicsView.NoDrag)
+            self.setCursor(self.drawing_manager.pen_cursor)
+        elif tool == 'bucket':
+            self.setDragMode(QGraphicsView.NoDrag)
+            self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
+        elif tool == 'svg':
+            self.setDragMode(QGraphicsView.NoDrag)
+            self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
+        elif tool == 'tastiera':
+            self.setDragMode(QGraphicsView.NoDrag)
+            self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
         else:
             self.setDragMode(QGraphicsView.NoDrag)
 
@@ -183,6 +269,71 @@ class ImageViewer(QGraphicsView):
             self.drawing_manager.set_eraser_size(size, size)
         except Exception:
             self.drawing_manager.eraser_size = size
+
+    # --- Painting (penna / secchiello) -------------------------------------
+    @property
+    def painting_color(self):
+        return self.drawing_manager.painting_color
+
+    @painting_color.setter
+    def painting_color(self, color):
+        self.drawing_manager.set_pen_color(color)
+
+    @property
+    def pen_size(self):
+        return self.drawing_manager.pen_size
+
+    @pen_size.setter
+    def pen_size(self, size: int):
+        self.drawing_manager.set_pen_size(size, size)
+
+    @property
+    def bucket_fill_tolerance(self):
+        return self.drawing_manager.bucket_fill_tolerance
+
+    @bucket_fill_tolerance.setter
+    def bucket_fill_tolerance(self, value):
+        self.drawing_manager.bucket_fill_tolerance = int(value)
+
+    def apply_bucket_fill(self, scene_pos):
+        """Esegue il flood fill del secchiello nella posizione indicata."""
+        self.drawing_manager.flood_fill_at(scene_pos)
+
+    # --- Canvas / SVG ------------------------------------------------------
+    def add_svg_item(self, item):
+        """Aggiunge una forma SVG alla scena e alla lista di tracking."""
+        self._scene.addItem(item)
+        if item not in self.svg_items:
+            self.svg_items.append(item)
+        return item
+
+    def remove_svg_item(self, item):
+        try:
+            if item.scene() is self._scene:
+                self._scene.removeItem(item)
+        except RuntimeError:
+            pass
+        if item in self.svg_items:
+            self.svg_items.remove(item)
+
+    def get_selected_svg_items(self):
+        result = []
+        for item in list(self.svg_items):
+            try:
+                if item.isSelected() and item.scene() is self._scene:
+                    result.append(item)
+            except RuntimeError:
+                continue
+        return result
+
+    def clear_svg_items(self):
+        for item in list(self.svg_items):
+            try:
+                if item.scene() is self._scene:
+                    self._scene.removeItem(item)
+            except RuntimeError:
+                pass
+        self.svg_items.clear()
 
     # Event Handler Methods (Delegated to EventHandler)
     def mousePressEvent(self, event):
@@ -333,8 +484,10 @@ class ImageViewer(QGraphicsView):
     def clear_scene(self):
         self.webtoon_manager.clear() 
         self._scene.clear()
+        self._original_overlay = None
         self.rectangles.clear()
         self.text_items.clear()
+        self.svg_items.clear()
         self.selected_rect = None
         self.photo = QGraphicsPixmapItem()
         self.photo.setShapeMode(QGraphicsPixmapItem.BoundingRectShape)
@@ -368,7 +521,22 @@ class ImageViewer(QGraphicsView):
             rect_item.setTransformOriginPoint(origin)
         self.connect_rect_item.emit(rect_item)
         self.rectangles.append(rect_item)
+        if getattr(self, "_detected_boxes_highlight", False):
+            # Rinumera tutti i badge: nuove caselle, numeri sempre sequenziali.
+            self.set_detected_boxes_highlight(True)
         return rect_item
+
+    def set_detected_boxes_highlight(self, enabled: bool):
+        """Mostra/nasconde i marcatori rotondi numerati sulle caselle."""
+        self._detected_boxes_highlight = bool(enabled)
+        for number, rect_item in enumerate(self.rectangles, start=1):
+            try:
+                rect_item.set_detected_highlight(
+                    self._detected_boxes_highlight, number=number
+                )
+            except (RuntimeError, AttributeError):
+                continue
+        self._scene.update()
     
     def add_text_item(self, properties) -> TextBlockItem:
         """
@@ -420,7 +588,10 @@ class ImageViewer(QGraphicsView):
 
         item.set_vertical(bool(properties.vertical))
         item.set_color(properties.text_color)
-            
+
+        # Link persistente al blocco, usato per ritrovarlo dopo la centratura.
+        item.block_center = getattr(properties, 'block_center', None)
+
         # Set selection outlines
         item.selection_outlines = properties.selection_outlines.copy()
         
@@ -433,8 +604,103 @@ class ImageViewer(QGraphicsView):
         
         # Emit the connect signal for the text item
         self.connect_text_item.emit(item)
-        
+
+        # Rispetta lo stato "Nascondi testo" per le caselle appena create.
+        if getattr(self, "text_boxes_hidden", False):
+            item.setVisible(False)
+
         return item
+
+    # --- Vista: caselle di testo ------------------------------------------
+    def set_text_boxes_visible(self, visible: bool) -> bool:
+        """Mostra/nasconde tutte le caselle di testo; True se cambiato qualcosa."""
+        from shiboken6 import isValid
+
+        self.text_boxes_hidden = not bool(visible)
+        any_changed = False
+        for text_item in getattr(self, "text_items", []):
+            try:
+                if not text_item or not isValid(text_item):
+                    continue
+            except RuntimeError:
+                continue
+            text_item.setVisible(bool(visible))
+            any_changed = True
+        return any_changed
+
+    # --- Vista: immagine originale (overlay non distruttivo) --------------
+    def show_original_overlay(self, rgb_array: np.ndarray) -> bool:
+        self.hide_original_overlay()
+        if rgb_array is None or not self.hasPhoto():
+            return False
+        try:
+            qimage = self.qimage_from_array(rgb_array)
+            pixmap = QtGui.QPixmap.fromImage(qimage)
+            if pixmap.isNull():
+                return False
+            self._paint_original_label(pixmap)
+            overlay = QtWidgets.QGraphicsPixmapItem()
+            overlay.setShapeMode(QtWidgets.QGraphicsPixmapItem.BoundingRectShape)
+            overlay.setPixmap(pixmap)
+            overlay.setPos(0, 0)
+            overlay.setZValue(1000.0)
+            overlay.setAcceptedMouseButtons(QtCore.Qt.MouseButton.NoButton)
+            overlay.setAcceptHoverEvents(False)
+            overlay.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsSelectable, False)
+            overlay.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsMovable, False)
+            overlay.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsFocusable, False)
+            self._scene.addItem(overlay)
+            self._original_overlay = overlay
+            return True
+        except Exception as e:
+            print(f"Error in show_original_overlay: {e}")
+            return False
+
+    @staticmethod
+    def _paint_original_label(pixmap: QtGui.QPixmap):
+        text = "ORIGINAL"
+        margin = max(8, int(pixmap.width() * 0.01))
+        font_size = max(14, int(pixmap.height() * 0.03))
+        font = QtGui.QFont("Arial", font_size, QtGui.QFont.Weight.Bold)
+        painter = QtGui.QPainter(pixmap)
+        try:
+            painter.setFont(font)
+            metrics = painter.fontMetrics()
+            text_w = metrics.horizontalAdvance(text)
+            text_h = metrics.height()
+            box = QtCore.QRect(
+                pixmap.width() - text_w - margin * 3,
+                margin,
+                text_w + margin * 2,
+                text_h + margin,
+            )
+            painter.setPen(QtCore.Qt.PenStyle.NoPen)
+            painter.setBrush(QtGui.QColor(176, 48, 48, 220))
+            painter.drawRoundedRect(box, 6, 6)
+            painter.setPen(QtGui.QColor(255, 255, 255))
+            painter.drawText(box, QtCore.Qt.AlignmentFlag.AlignCenter, text)
+        finally:
+            painter.end()
+
+    def hide_original_overlay(self):
+        overlay = getattr(self, "_original_overlay", None)
+        if overlay is not None:
+            try:
+                if overlay.scene() is self._scene:
+                    self._scene.removeItem(overlay)
+            except (RuntimeError, AttributeError):
+                pass
+            self._original_overlay = None
+
+    def is_showing_original_overlay(self) -> bool:
+        overlay = getattr(self, "_original_overlay", None)
+        if overlay is None:
+            return False
+        try:
+            return overlay.scene() is self._scene
+        except (RuntimeError, AttributeError):
+            self._original_overlay = None
+            return False
 
     def get_selected_text_items(self) -> list[TextBlockItem]:
         return [item for item in self.text_items if item.selected]
@@ -456,11 +722,17 @@ class ImageViewer(QGraphicsView):
         return self.interaction_manager.deselect_all()
     
     def clear_rectangles(self, page_switch=False):
-        return self.interaction_manager.clear_rectangles(page_switch)
-        
+        result = self.interaction_manager.clear_rectangles(page_switch)
+        if getattr(self, "_detected_boxes_highlight", False):
+            self.set_detected_boxes_highlight(True)
+        return result
+
     def clear_rectangles_in_visible_area(self):
         """Clear rectangles that are within the currently visible viewport area."""
-        return self.interaction_manager.clear_rectangles_in_visible_area()
+        result = self.interaction_manager.clear_rectangles_in_visible_area()
+        if getattr(self, "_detected_boxes_highlight", False):
+            self.set_detected_boxes_highlight(True)
+        return result
     
     def clear_text_items(self, delete=True):
         return self.interaction_manager.clear_text_items(delete)
@@ -522,10 +794,18 @@ class ImageViewer(QGraphicsView):
             'center': (center.x(), center.y()),
             'scene_rect': (self.sceneRect().x(), self.sceneRect().y(), 
                            self.sceneRect().width(), self.sceneRect().height()),
-            'text_items_state': text_items_state
+            'text_items_state': text_items_state,
+            'svg_items_state': [
+                item.to_state() for item in self.svg_items
+                if item.scene() is self._scene
+            ],
+            'text_boxes_hidden': bool(getattr(self, 'text_boxes_hidden', False)),
         }
 
     def load_state(self, state: Dict):
+        # Rispetta lo stato "Nascondi testo" salvato per questa pagina.
+        self.text_boxes_hidden = bool(state.get('text_boxes_hidden', False))
+
         scene_rect = state.get('scene_rect')
         if scene_rect:
             self.setSceneRect(QRectF(*scene_rect))
@@ -546,3 +826,9 @@ class ImageViewer(QGraphicsView):
         for data in state.get('text_items_state', []):
             # Use the new add_text_item function for consistency
             self.add_text_item(data)
+
+        for data in state.get('svg_items_state', []):
+            try:
+                self.add_svg_item(SvgItem.from_state(data))
+            except Exception:
+                continue

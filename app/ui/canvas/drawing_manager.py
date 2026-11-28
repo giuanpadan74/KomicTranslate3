@@ -25,9 +25,16 @@ class DrawingManager:
         self.brush_color = QColor(255, 0, 0, 100)
         self.brush_size = 25
         self.eraser_size = 25
-        
+
+        # Painting (penna / secchiello), porting da v2.
+        self.painting_color = QColor(0, 0, 0, 255)
+        self.pen_size = 5
+        self.pen_scaled_size = 5
+        self.bucket_fill_tolerance = 32
+
         self.brush_cursor = self.create_inpaint_cursor('brush', self.brush_size)
         self.eraser_cursor = self.create_inpaint_cursor('eraser', self.eraser_size)
+        self.pen_cursor = self.create_inpaint_cursor('pen', self.pen_size)
 
         self.current_path = None
         self.current_path_item = None
@@ -44,11 +51,19 @@ class DrawingManager:
         self.current_path.moveTo(scene_pos)
 
         if self.viewer.current_tool == 'brush':
-            pen = QPen(self.brush_color, self.brush_size, 
+            pen = QPen(self.brush_color, self.brush_size,
                        Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
             self.current_path_item = self._scene.addPath(self.current_path, pen)
-            self.current_path_item.setZValue(0.8)  
-        
+            self.current_path_item.setZValue(0.8)
+
+        elif self.viewer.current_tool == 'pen':
+            # La penna disegna tratti vettoriali come il brush, ma con il
+            # colore scelto dall'utente (alpha incluso) e la sua dimensione.
+            pen = QPen(self.painting_color, self.pen_size,
+                       Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin)
+            self.current_path_item = self._scene.addPath(self.current_path, pen)
+            self.current_path_item.setZValue(0.8)
+
         elif self.viewer.current_tool == 'eraser':
             # Capture the current state before starting erase operation
             self.before_erase_state = []
@@ -73,7 +88,7 @@ class DrawingManager:
             return
 
         self.current_path.lineTo(scene_pos)
-        if self.viewer.current_tool == 'brush' and self.current_path_item:
+        if self.viewer.current_tool in ('brush', 'pen') and self.current_path_item:
             self.current_path_item.setPath(self.current_path)
         elif self.viewer.current_tool == 'eraser':
             self.erase_at(scene_pos)
@@ -81,7 +96,7 @@ class DrawingManager:
     def end_stroke(self):
         """Finalizes the current stroke and creates an undo command."""
         if self.current_path_item:
-            if self.viewer.current_tool == 'brush':
+            if self.viewer.current_tool in ('brush', 'pen'):
                 command = BrushStrokeCommand(self.viewer, self.current_path_item)
                 self.viewer.command_emitted.emit(command)
 
@@ -187,6 +202,20 @@ class DrawingManager:
         self.eraser_size = size
         self.eraser_cursor = self.create_inpaint_cursor("eraser", scaled_size)
 
+    def set_pen_size(self, size, scaled_size):
+        self.pen_size = size
+        self.pen_scaled_size = scaled_size
+        self.pen_cursor = self.create_inpaint_cursor("pen", scaled_size)
+        if self.viewer.current_tool == 'pen':
+            self.viewer.setCursor(self.pen_cursor)
+
+    def set_pen_color(self, color):
+        """Imposta il colore della penna (e del secchiello) e aggiorna il cursore."""
+        self.painting_color = QColor(color)
+        self.pen_cursor = self.create_inpaint_cursor("pen", self.pen_scaled_size)
+        if self.viewer.current_tool == 'pen':
+            self.viewer.setCursor(self.pen_cursor)
+
     def create_inpaint_cursor(self, cursor_type, size):
         size = max(1, size)
         pixmap = QPixmap(size, size)
@@ -198,6 +227,13 @@ class DrawingManager:
         elif cursor_type == "eraser":
             painter.setBrush(QBrush(QColor(0, 0, 0, 0)))
             painter.setPen(QColor(0, 0, 0, 127))
+        elif cursor_type == "pen":
+            # Anteprima del colore scelto, con bordo nero per leggerla su
+            # sfondi chiari (stesso comportamento della v2).
+            color = QColor(self.painting_color)
+            color.setAlpha(127)
+            painter.setBrush(QBrush(color))
+            painter.setPen(QPen(QColor(0, 0, 0, 200), 1))
         else:
             painter.setBrush(QBrush(QColor(0, 0, 0, 127)))
             painter.setPen(Qt.PenStyle.NoPen)
@@ -250,12 +286,112 @@ class DrawingManager:
         if not scene_rects:
             return
         self.viewer.command_emitted.emit(ClearBrushStrokesCommand(self.viewer, scene_rects))
+
+    # --- Secchiello (bucket fill) ------------------------------------------
+    def flood_fill_at(self, scene_pos: QPointF):
+        """Flood fill sul pixmap della pagina (porting da v2, esecuzione sincrona).
+
+        La versione asincrona con rate-limiting sara' aggiunta in un secondo
+        momento; per ora l'operazione e' comunque annullabile tramite
+        ``BucketFillCommand`` sullo stack undo della pagina corrente.
+        """
+        if not self.viewer.hasPhoto():
+            return
+        pixmap = self.viewer.photo.pixmap()
+        if pixmap is None or pixmap.isNull():
+            return
+
+        local_pos = self.viewer.photo.mapFromScene(scene_pos)
+        x, y = int(local_pos.x()), int(local_pos.y())
+        width, height = pixmap.width(), pixmap.height()
+        if not (0 <= x < width and 0 <= y < height):
+            return
+
+        try:
+            import cv2
+        except ImportError:
+            return
+
+        # QPixmap/QImage restano sul thread GUI; solo cv2 lavora sull'array.
+        qimage = pixmap.toImage().convertToFormat(QImage.Format.Format_RGB888)
+        ptr = qimage.bits()
+        arr = np.array(ptr).reshape((height, qimage.bytesPerLine()))
+        arr = arr[:, :width * 3].reshape((height, width, 3)).copy()
+        arr = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
+
+        color = self.painting_color
+        fill_bgr = (color.blue(), color.green(), color.red())
+        tol = int(self.bucket_fill_tolerance)
+        mask = np.zeros((height + 2, width + 2), np.uint8)
+        cv2.floodFill(
+            arr, mask, (x, y), fill_bgr,
+            (tol, tol, tol), (tol, tol, tol), cv2.FLOODFILL_FIXED_RANGE
+        )
+        arr = cv2.cvtColor(arr, cv2.COLOR_BGR2RGB)
+
+        new_qimage = QImage(arr.data, width, height, width * 3, QImage.Format.Format_RGB888)
+        new_pixmap = QPixmap.fromImage(new_qimage.copy())
+        if new_pixmap.isNull():
+            return
+
+        old_pixmap = pixmap.copy()
+        self.viewer.photo.setPixmap(new_pixmap)
+        self._scene.update()
+        self._sync_image_data(new_pixmap)
+
+        from app.ui.commands.bucket import BucketFillCommand
+        command = BucketFillCommand(self.viewer, old_pixmap, new_pixmap)
+        self.viewer.command_emitted.emit(command)
+
+    def _sync_image_data(self, pixmap):
+        """Mantiene ``controller.image_data`` allineato al pixmap mostrato."""
+        try:
+            viewer = self.viewer
+            if getattr(viewer, "webtoon_mode", False):
+                return  # la modalita' webtoon ha uno stato immagine dedicato
+            controller = viewer.window()
+            if controller is None or not hasattr(controller, "image_data"):
+                return
+            files = getattr(controller, "image_files", None)
+            idx = getattr(controller, "curr_img_idx", -1)
+            if not files or idx < 0 or idx >= len(files):
+                return
+            qimage = pixmap.toImage().convertToFormat(QImage.Format.Format_RGB888)
+            w, h = qimage.width(), qimage.height()
+            ptr = qimage.bits()
+            arr = np.array(ptr).reshape((h, qimage.bytesPerLine()))
+            controller.image_data[files[idx]] = arr[:, :w * 3].reshape((h, w, 3)).copy()
+        except Exception:
+            pass
+
+    def _is_inpaint_stroke(self, item):
+        """Distingue i tratti che devono diventare maschera di inpainting.
+
+        Come nella v2 contano solo i tratti generati dalla segmentazione
+        (fill ``#80ff0000``) e quelli disegnati con il pennello inpainting
+        (penna rossa semitrasparente). I tratti della penna di Painting sono
+        annotazioni visive e non devono cancellare l'immagine.
+        """
+        try:
+            generated = (
+                QColor(item.brush().color().name(QColor.HexArgb)) == "#80ff0000"
+            )
+            manual = (
+                item.pen().color().name(QColor.HexArgb)
+                == QColor(self.brush_color).name(QColor.HexArgb)
+            )
+            return generated or manual
+        except Exception:
+            return False
+
     def has_drawn_elements(self):
         for item in self._scene.items():
-            if isinstance(item, QGraphicsPathItem) and item != self.viewer.photo:
+            if (isinstance(item, QGraphicsPathItem)
+                    and item != self.viewer.photo
+                    and self._is_inpaint_stroke(item)):
                 return True
         return False
-        
+
     def generate_mask_from_strokes(self):
         if not self.viewer.hasPhoto(): 
             return None
@@ -322,8 +458,11 @@ class DrawingManager:
         gen_painter.setBrush(brush)
 
         for item in self._scene.items():
-            if isinstance(item, QGraphicsPathItem) and item != self.viewer.photo:
-                painter = gen_painter if QColor(item.brush().color().name(QColor.HexArgb)) == "#80ff0000" else human_painter
+            if (isinstance(item, QGraphicsPathItem)
+                    and item != self.viewer.photo
+                    and self._is_inpaint_stroke(item)):
+                generated = QColor(item.brush().color().name(QColor.HexArgb)) == "#80ff0000"
+                painter = gen_painter if generated else human_painter
                 # Get the path bounding rect to see where the stroke is
                 item_pos = item.pos()
                 # Draw the path - the painter already has the transformation applied

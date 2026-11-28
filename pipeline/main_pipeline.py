@@ -146,6 +146,10 @@ class ComicTranslatePipeline:
     def batch_process(self, selected_paths=None):
         """Regular batch processing."""
         return self.batch_processor.batch_process(selected_paths)
+
+    def detect_all_text_boxes(self, paths=None):
+        """Rileva le caselle di tutte le pagine (fase separata dal batch)."""
+        return self.batch_processor.detect_all_text_boxes(paths)
     
     def webtoon_batch_process(self, selected_paths=None):
         """Webtoon batch processing with seam-aware virtual-page streaming."""

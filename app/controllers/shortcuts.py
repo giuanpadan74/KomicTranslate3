@@ -57,6 +57,12 @@ class ShortcutController:
             "delete_selected_box": self._delete_selected_box,
             "restore_text_blocks": self._restore_text_blocks,
             "toggle_brush_strokes": self._toggle_brush_strokes,
+            "svg_tool": self._svg_tool,
+            "delete_shape": self._delete_shape,
+            "bring_shape_front": self._bring_shape_front,
+            "send_shape_back": self._send_shape_back,
+            "center_text": self._center_text,
+            "comic_info": self._comic_info,
         }
         handler = handlers.get(shortcut_id)
         if handler is not None:
@@ -117,3 +123,33 @@ class ShortcutController:
         if not self._workspace_is_active() or self._is_text_input_focused():
             return
         self.main.brush_button.click()
+
+    def _svg_tool(self) -> None:
+        if not self._workspace_is_active() or self._is_text_input_focused():
+            return
+        self.main.svg_button.click()
+
+    def _delete_shape(self) -> None:
+        if not self._workspace_is_active() or self._is_text_input_focused():
+            return
+        self.main.svg_ctrl._on_delete_shape_clicked()
+
+    def _bring_shape_front(self) -> None:
+        if not self._workspace_is_active() or self._is_text_input_focused():
+            return
+        self.main.svg_ctrl._on_bring_to_front_clicked()
+
+    def _send_shape_back(self) -> None:
+        if not self._workspace_is_active() or self._is_text_input_focused():
+            return
+        self.main.svg_ctrl._on_send_to_back_clicked()
+
+    def _center_text(self) -> None:
+        if not self._workspace_is_active() or self._is_text_input_focused():
+            return
+        self.main.text_ctrl.center_all_text()
+
+    def _comic_info(self) -> None:
+        if self._is_text_input_focused():
+            return
+        self.main.open_comic_info_dialog()

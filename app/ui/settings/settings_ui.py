@@ -7,6 +7,7 @@ from ..dayu_widgets.divider import MDivider
 from ..dayu_widgets.qt import MPixmap
 
 # New imports for refactored pages
+from .pages.prompt_editor import load_saved_prompts
 from .personalization_page import PersonalizationPage
 from .tools_page import ToolsPage
 from .credentials_page import CredentialsPage
@@ -54,12 +55,17 @@ class SettingsPageUI(QtWidgets.QWidget):
 
         self.credential_widgets = {}
 
+        # Prompt editor: senza questo stato i preset salvati in
+        # config/prompts.json non verrebbero mai ricaricati all'avvio.
+        self.saved_prompts = load_saved_prompts()
+
         self.inpainters = ['LaMa', 'AOT']
         self.detectors = ['RT-DETR-v2']
         self.ocr_engines = [
             self.tr("Default"), 
             self.tr('Microsoft OCR'), 
             self.tr('Gemini-2.5-Flash-Lite'), 
+            self.tr('Gemini browser'),
         ]
         self.inpaint_strategy = [self.tr('Resize'), self.tr('Original'), self.tr('Crop')]
         self.themes = [self.tr('Dark'), self.tr('Light')]
@@ -71,6 +77,7 @@ class SettingsPageUI(QtWidgets.QWidget):
         
         self.supported_translators = [
             self.tr("Gemini-3.1-Flash-Lite"),
+            self.tr("Gemini browser"),
             self.tr("GPT-4.1"),
             self.tr("GPT-4.1-mini"),
             self.tr("Claude-4.6-Sonnet"),
@@ -93,6 +100,12 @@ class SettingsPageUI(QtWidgets.QWidget):
         
         self.nav_cards = []  
         self.current_highlighted_nav = None
+
+        # Voci LOCALI (offline, senza crediti): non vengono dal catalogo del
+        # server, quindi vanno riaggunte ad ogni refresh del catalogo, altrimenti
+        # vengono cancellate da apply_remote_catalog/_replace_combo_items.
+        self.local_translator_ids = ["Gemini browser"]
+        self.local_ocr_ids = ["Gemini browser"]
 
         self.value_mappings = {
             # Language mappings
@@ -168,21 +181,39 @@ class SettingsPageUI(QtWidgets.QWidget):
         ocr_models = [item for item in catalog["ocr_models"] if isinstance(item, dict) and item.get("id")]
         self.llms_page.set_image_context_credits(int(catalog.get("image_context_credits", 1)))
         if translators:
+            translators = self._with_local_items(translators, self.local_translator_ids)
             self._replace_combo_items(self.translator_combo, translators, include_custom=True)
             self.supported_translators = [self._catalog_label(item, is_ocr=False) for item in translators] + [self.tr("Custom")]
             set_combo_box_width(self.translator_combo, self.supported_translators)
         if ocr_models:
+            ocr_models = self._with_local_items(ocr_models, self.local_ocr_ids)
             self._replace_combo_items(self.ocr_combo, ocr_models)
             self.ocr_engines = [self._catalog_label(item, is_ocr=True) for item in ocr_models]
             set_combo_box_width(self.ocr_combo, self.ocr_engines)
+
+    def _with_local_items(self, items: list[dict], local_ids: list[str]) -> list[dict]:
+        """Unisce le voci locali (offline, senza crediti) a quelle del catalogo.
+
+        Il catalogo del server non le conosce: senza questa unione verrebbero
+        cancellate ogni volta che arriva un aggiornamento.
+        """
+        merged = list(items)
+        present = {item.get("id") for item in items}
+        for local_id in local_ids:
+            if local_id not in present:
+                merged.append({"id": local_id, "label": local_id, "credits": 0})
+        return merged
 
     def _catalog_label(self, item: dict, is_ocr: bool) -> str:
         label = item.get("label", item["id"])
         if item.get("id") == "Custom":
             return label
         credits = int(item.get("credits", 0))
+        if not credits:
+            # Voci locali (es. Gemini browser): nessun costo, nessun suffisso.
+            return label
         if is_ocr:
-            return f"{label} (+{credits} Credit{'s' if credits != 1 else ''})" if credits else label
+            return f"{label} (+{credits} Credit{'s' if credits != 1 else ''})"
         return f"{label} ({credits} Credit{'s' if credits != 1 else ''})"
     def _replace_combo_items(self, combo, items: list[dict], include_custom: bool = False) -> None:
         current_id = combo.currentData() or combo.currentText()

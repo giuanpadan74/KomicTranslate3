@@ -11,6 +11,7 @@ from .ppocr import PPOCRv5Engine
 from .manga_ocr.mobile import MangaOCRMobileONNXEngine
 from .pororo.onnx_engine import PororoOCREngineONNX  
 from .gemini_ocr import GeminiOCR
+from .gemini_browser_ocr import GeminiBrowserOCR
 from .user_ocr import UserOCR
 
 
@@ -157,6 +158,7 @@ class OCRFactory:
             'Google Cloud Vision': cls._create_google_ocr,
             'GPT-4.1-mini': lambda s: cls._create_gpt_ocr(s, ocr_model),
             'Gemini-2.5-Flash-Lite': lambda s: cls._create_gemini_ocr(s, ocr_model),
+            'Gemini browser': cls._create_gemini_browser_ocr,
         }
         
         make_japanese = lambda s: cls._create_manga_ocr(s, effective_backend)
@@ -276,4 +278,11 @@ class OCRFactory:
     def _create_gemini_ocr(settings, model) -> OCREngine:
         engine = GeminiOCR()
         engine.initialize(settings, model)
+        return engine
+
+    @staticmethod
+    def _create_gemini_browser_ocr(settings) -> OCREngine:
+        """OCR via Gemini Browser: nessuna API key, apre la finestra Gemini."""
+        engine = GeminiBrowserOCR()
+        engine.initialize(settings, GeminiBrowserOCR.MODEL_KEY)
         return engine

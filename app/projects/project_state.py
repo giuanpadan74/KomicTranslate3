@@ -181,6 +181,7 @@ def load_state_from_proj_file(comic_translate: ComicTranslate, file_name: str):
     comic_translate.curr_img_idx = state.get('current_image_index', 0)
     comic_translate.webtoon_mode = state.get('webtoon_mode', False)
     comic_translate.image_viewer.webtoon_view_state = state.get('webtoon_view_state', {})
+    comic_translate.comic_info = dict(state.get('comic_info') or {})
 
     original_image_files = state.get('original_image_files', [])
     comic_translate.image_files = [

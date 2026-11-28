@@ -900,7 +900,14 @@ class ProjectController:
         except Exception:
             logger.debug("Export pre-materialization failed; continuing lazily.", exc_info=True)
         temp_dir = tempfile.mkdtemp(prefix="comic_translate_export_")
-        try:            
+        # Scheda fumetto: ComicInfo.xml dentro CBZ/ZIP (come nella v2).
+        comic_info_xml = None
+        try:
+            from app.controllers.comic_info_controller import get_comic_info_xml
+            comic_info_xml = get_comic_info_xml(self.main)
+        except Exception:
+            comic_info_xml = None
+        try:
             temp_main_page_context = None
             if self.main.webtoon_mode:
                 temp_main_page_context = type('TempMainPage', (object,), {
@@ -935,7 +942,7 @@ class ProjectController:
                     renderer.save_image(sv_pth)
 
                 os.makedirs(os.path.dirname(group["output_path"]) or ".", exist_ok=True)
-                make(group_dir, group["output_path"])
+                make(group_dir, group["output_path"], comic_info_xml=comic_info_xml)
         finally:
             # Clean up temp directory
             shutil.rmtree(temp_dir)
@@ -1379,6 +1386,8 @@ class ProjectController:
             self.add_recent_project(normalized_path)
             self._refresh_home_screen()
             self.update_ui_from_project()
+            if hasattr(self.main, "reset_batch_action_gate"):
+                self.main.reset_batch_action_gate()
             if callable(on_success):
                 on_success()
 

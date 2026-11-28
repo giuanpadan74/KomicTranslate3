@@ -5,6 +5,38 @@ from PySide6 import QtWidgets
 class Messages:
 
     @staticmethod
+    def show_info(parent, title: str, message: str, duration: int = 3):
+        """Mostra un messaggio informativo (usato dal flusso GVB)."""
+        MMessage.info(
+            text=message,
+            parent=parent,
+            duration=duration,
+            closable=True
+        )
+
+    @staticmethod
+    def show_error(parent, title: str, message: str):
+        """Mostra un messaggio di errore (usato dal flusso GVB)."""
+        msg_box = QtWidgets.QMessageBox(parent)
+        msg_box.setIcon(QtWidgets.QMessageBox.Icon.Critical)
+        msg_box.setWindowTitle(title)
+        msg_box.setText(message)
+        msg_box.exec()
+
+    @staticmethod
+    def show_warning(parent, title: str, message: str) -> bool:
+        """Mostra un avviso con Yes/No (usato dal flusso GVB)."""
+        msg_box = QtWidgets.QMessageBox(parent)
+        msg_box.setIcon(QtWidgets.QMessageBox.Icon.Warning)
+        msg_box.setWindowTitle(title)
+        msg_box.setText(message)
+        msg_box.setStandardButtons(
+            QtWidgets.QMessageBox.StandardButton.Yes | QtWidgets.QMessageBox.StandardButton.No
+        )
+        msg_box.setDefaultButton(QtWidgets.QMessageBox.StandardButton.No)
+        return msg_box.exec() == QtWidgets.QMessageBox.StandardButton.Yes
+
+    @staticmethod
     def show_translation_complete(parent):
 
         MMessage.success(
@@ -13,7 +45,7 @@ class Messages:
                 "Comic has been Translated!"
             ),
             parent=parent,
-            duration=None,
+            duration=4,
             closable=True
         )
 

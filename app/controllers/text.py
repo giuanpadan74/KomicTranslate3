@@ -1,13 +1,17 @@
 from __future__ import annotations
 
 import os
+import re
 import copy
 import numpy as np
 from typing import TYPE_CHECKING
 
-from PySide6 import QtCore
+from PySide6 import QtCore, QtWidgets
 from PySide6.QtGui import QColor, QTextCursor
 
+from app.ui.dayu_widgets.message import MMessage
+from app.ui.translation_editor_dialog import TranslationEditorDialog
+from app.ui.commands.translation import TranslationBatchCommand
 from app.ui.commands.textformat import TextFormatCommand
 from app.ui.commands.box import AddTextItemCommand, ResizeBlocksCommand
 from app.ui.commands.text_edit import TextEditCommand
@@ -22,9 +26,34 @@ from modules.utils.language_utils import to_canonical_language_name
 from modules.utils.image_utils import get_smart_text_color
 from modules.utils.common_utils import is_close
 from modules.utils.translator_utils import format_translations, is_renderable_translation
+from app.controllers.text_centering import (
+    block_center, centered_position, center_text_item_on_block,
+    find_block_for_item,
+)
 
 if TYPE_CHECKING:
     from controller import ComicTranslate
+
+
+# QTextDocument usa caratteri di separazione di paragrafo diversi da '\n'
+# (a seconda della versione di Qt puo' essere U+2029). Rimuoviamo tutti.
+_NEWLINE_RE = re.compile(r'[\r\n\u2028\u2029]+')
+
+
+def normalize_newlines(text: str) -> str:
+    """Sostituisce ogni sequenza di a capo con un singolo spazio."""
+    if not text:
+        return text
+    return _NEWLINE_RE.sub(' ', text)
+
+
+def _safe_float(value, fallback: float) -> float:
+    """Parse tollerante per i combo editabili (testo vuoto o non numerico)."""
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return fallback
+
 
 class TextController:
     def __init__(self, main: ComicTranslate):
@@ -77,6 +106,10 @@ class TextController:
                 text_item.change_undo.disconnect(self.main.rect_item_ctrl.rect_change_undo)
             except (TypeError, RuntimeError):
                 pass
+            try:
+                text_item.resize_widened.disconnect(self.on_resize_widened)
+            except (TypeError, RuntimeError):
+                pass
 
         if not hasattr(text_item, "_ct_text_changed_slot"):
             text_item._ct_text_changed_slot = (
@@ -88,6 +121,7 @@ class TextController:
         text_item.text_changed.connect(text_item._ct_text_changed_slot)
         text_item.text_highlighted.connect(self.set_values_from_highlight)
         text_item.change_undo.connect(self.main.rect_item_ctrl.rect_change_undo)
+        text_item.resize_widened.connect(self.on_resize_widened)
         self._last_item_text[text_item] = text_item.toPlainText()
         self._last_item_html[text_item] = text_item.document().toHtml()
         text_item._ct_signals_connected = True
@@ -97,6 +131,134 @@ class TextController:
         self.main.curr_tblock_item = None
         self.main.s_text_edit.clear()
         self.main.t_text_edit.clear()
+
+    def select_all_text_items(self) -> int:
+        """Seleziona tutte le caselle di testo rilevate (come CTRL+click su ognuna)."""
+        viewer = self.main.image_viewer
+        if not viewer.hasPhoto():
+            MMessage.info(
+                text="Non ci sono caselle di testo rilevate da selezionare.",
+                parent=self.main,
+                duration=3,
+                closable=True,
+            )
+            return 0
+
+        viewer.deselect_all()
+        selected = []
+        for item in list(viewer.text_items):
+            try:
+                from shiboken6 import isValid
+                if not isValid(item) or item.scene() is None:
+                    continue
+            except (RuntimeError, ImportError):
+                continue
+            # Include anche le caselle libere create con "Tastiera": non
+            # hanno un blocco OCR associato ma sono comunque text item.
+            item.selected = True
+            item.setSelected(True)
+            selected.append(item)
+
+        count = len(selected)
+        if not count:
+            MMessage.info(
+                text="Non ci sono caselle di testo rilevate da selezionare.",
+                parent=self.main,
+                duration=3,
+                closable=True,
+            )
+            return 0
+
+        # Multi-selezione: nessun blocco corrente, come nella v2.
+        self.main.curr_tblock = None
+        self.main.curr_tblock_item = None
+        label = f"[{count} caselle selezionate]"
+        for edit in (self.main.s_text_edit, self.main.t_text_edit):
+            edit.blockSignals(True)
+            edit.setPlainText(label)
+            edit.blockSignals(False)
+        return count
+
+    def insert_text_box_at(self, scene_pos):
+        """Tastiera: crea una casella di testo libera nel punto cliccato.
+
+        La casella nasce con le impostazioni correnti di Carattere, gia'
+        in editing con il segnaposto selezionato, e viene aggiunta alla pila
+        undo con un solo passo.
+        """
+        viewer = self.main.image_viewer
+        if not viewer.hasPhoto() or not font_selected(self.main):
+            return
+
+        settings = self.render_settings()
+        font_size = _safe_float(self.main.font_size_dropdown.currentText(), 20.0)
+        if font_size <= 0:
+            font_size = 20.0
+
+        # Stesse caratteristiche della casella renderizzata: allineamento
+        # scelto nella sezione Carattere e contorno con i suoi parametri.
+        alignment = self.main.button_to_alignment.get(
+            settings.alignment_id, QtCore.Qt.AlignmentFlag.AlignCenter
+        )
+        outline_enabled = bool(settings.outline)
+        outline_color = (
+            QColor(settings.outline_color)
+            if outline_enabled and settings.outline_color else None
+        )
+        outline_width = _safe_float(settings.outline_width, 1.0)
+
+        properties = TextItemProperties(
+            text="testo qui",
+            font_family=settings.font_family,
+            font_size=font_size,
+            text_color=QColor(settings.color),
+            alignment=alignment,
+            line_spacing=_safe_float(settings.line_spacing, 1.2),
+            outline_color=outline_color,
+            outline_width=outline_width,
+            outline=outline_enabled,
+            bold=settings.bold,
+            italic=settings.italic,
+            underline=settings.underline,
+            direction=settings.direction,
+            position=(scene_pos.x(), scene_pos.y()),
+        )
+
+        item = viewer.add_text_item(properties)
+        # `add_text_item` memorizza gli attributi ma non li applica al
+        # QTextDocument: senza questa chiamata il segnaposto resta con font,
+        # colore, contorno e B/I/U di default (e l'aspetto cambia dopo un
+        # save/reload o un undo/redo, quando l'item viene ricreato via HTML).
+        item.set_plain_text("testo qui")
+        # `update_text_format` salta il colore globale quando `toHtml()` contiene
+        # tag (Qt li genera sempre): lo riapplichiamo con una selezione attiva,
+        # cosi' il documento riceve il colore della sezione Carattere.
+        cursor = item.textCursor()
+        cursor.select(cursor.SelectionType.Document)
+        item.setTextCursor(cursor)
+        item.set_color(QColor(settings.color))
+        cursor.clearSelection()
+        item.setTextCursor(cursor)
+        try:
+            natural_width = max(0.0, item.document().size().width())
+        except Exception:
+            natural_width = 0.0
+        # Larghezza minima: le maniglie di ridimensionamento restano
+        # afferrabili anche con il solo segnaposto. Va riapplicata DOPO
+        # `set_plain_text`, che richiama `update_text_width()`.
+        item.setTextWidth(max(natural_width, 200.0))
+
+        self.main.push_command(AddTextItemCommand(self.main, item))
+        item.enter_editing_mode()
+        cursor = item.textCursor()
+        cursor.select(cursor.SelectionType.Document)
+        item.setTextCursor(cursor)
+        # Aggiorna TARGET, pulsanti di formattazione e blocco corrente.
+        item.item_selected.emit(item)
+        self.main.set_tool(None)
+        self.main.mark_project_dirty()
+        self.main.mark_current_page_blocks_edited()
+        self.main.image_ctrl.save_current_image_state()
 
     def on_blk_rendered(self, text: str, font_size: int, blk: TextBlock, image_path: str):
         if not self.main.webtoon_mode:
@@ -149,10 +311,21 @@ class TextController:
             position=(blk.xyxy[0], blk.xyxy[1]),
             rotation=blk.angle,
             vertical=vertical,
+            block_center=block_center(blk),
         )
-        
+
         text_item = self.main.image_viewer.add_text_item(properties)
         text_item.set_plain_text(text)
+        # Centratura automatica a fine rendering (come nella v2).
+        center_text_item_on_block(text_item, blk)
+
+        # Il pulsante "Nascondi/Mostra Testo" diventa disponibile quando
+        # vengono create le caselle (come nella v2).
+        if hasattr(self.main, "toggle_text_boxes_button"):
+            self.main.toggle_text_boxes_button.setEnabled(True)
+            self.main.sync_toggle_text_boxes_label()
+        if hasattr(self.main, "center_text_button"):
+            self.main.center_text_button.setEnabled(True)
 
         # Update or append the block in the main controller's blk_list
         existing_idx = next(
@@ -177,16 +350,8 @@ class TextController:
         self._last_item_text[text_item] = text_item.toPlainText()
         self._last_item_html[text_item] = text_item.document().toHtml()
 
-        x1, y1 = int(text_item.pos().x()), int(text_item.pos().y())
-        rotation = text_item.rotation()
-
-        self.main.curr_tblock = next(
-            (
-            blk for blk in self.main.blk_list
-            if is_close(blk.xyxy[0], x1, 5) and is_close(blk.xyxy[1], y1, 5)
-            and is_close(blk.angle, rotation, 1)
-            ),
-            None
+        self.main.curr_tblock = find_block_for_item(
+            text_item, self.main.blk_list
         )
 
         # Update both s_text_edit and t_text_edit
@@ -365,6 +530,7 @@ class TextController:
     def change_all_blocks_size(self, diff: int):
         if len(self.main.blk_list) == 0:
             return
+        self.main.mark_current_page_blocks_edited()
         command = ResizeBlocksCommand(self.main, self.main.blk_list, diff)
         stack = self.main.undo_group.activeStack()
         if stack:
@@ -374,21 +540,7 @@ class TextController:
             self.main.mark_project_dirty()
 
     def _find_text_block_for_item(self, text_item: TextBlockItem) -> TextBlock | None:
-        if not text_item:
-            return None
-
-        x1, y1 = int(text_item.pos().x()), int(text_item.pos().y())
-        rotation = text_item.rotation()
-
-        return next(
-            (
-                blk for blk in self.main.blk_list
-                if is_close(blk.xyxy[0], x1, 5)
-                and is_close(blk.xyxy[1], y1, 5)
-                and is_close(blk.angle, rotation, 1)
-            ),
-            None
-        )
+        return find_block_for_item(text_item, self.main.blk_list)
 
     def _schedule_text_change_command(self, text_item: TextBlockItem, new_text: str, blk: TextBlock | None):
         if self._suspend_text_command:
@@ -481,7 +633,7 @@ class TextController:
     # Formatting actions
     def on_font_dropdown_change(self, font_family: str):
         if self._selected_text_items() and font_family:
-            font_size = int(self.main.font_size_dropdown.currentText())
+            font_size = _safe_float(self.main.font_size_dropdown.currentText(), 20.0)
             self._apply_format_to_selected(
                 "change_text_font",
                 lambda item: item.set_font(font_family, font_size),
@@ -489,20 +641,19 @@ class TextController:
 
     def on_font_size_change(self, font_size: str):
         if self._selected_text_items() and font_size:
-            font_size = float(font_size)
+            size = _safe_float(font_size, 20.0)
             self._apply_format_to_selected(
                 "change_text_font_size",
-                lambda item: item.set_font_size(font_size),
+                lambda item: item.set_font_size(size),
             )
 
     def on_line_spacing_change(self, line_spacing: str):
-        if self.main.curr_tblock_item and line_spacing:
-            item = self.main.curr_tblock_item
-            command = TextFormatCommand(self.main.image_viewer, item)
-            spacing = float(line_spacing)
-            item.set_line_spacing(spacing)
-            command.finalize_new_state()
-            self.main.push_command(command)
+        if self._selected_text_items() and line_spacing:
+            spacing = _safe_float(line_spacing, 1.2)
+            self._apply_format_to_selected(
+                "change_line_spacing",
+                lambda item: item.set_line_spacing(spacing),
+            )
 
     def on_font_color_change(self):
         font_color = self.main.get_color()
@@ -518,55 +669,179 @@ class TextController:
                 )
 
     def left_align(self):
-        if self.main.curr_tblock_item:
-            item = self.main.curr_tblock_item
-            command = TextFormatCommand(self.main.image_viewer, item)
-            item.set_alignment(QtCore.Qt.AlignmentFlag.AlignLeft)
-            command.finalize_new_state()
-            self.main.push_command(command)
+        self._apply_format_to_selected(
+            "change_alignment",
+            lambda item: item.set_alignment(QtCore.Qt.AlignmentFlag.AlignLeft),
+        )
 
     def center_align(self):
-        if self.main.curr_tblock_item:
-            item = self.main.curr_tblock_item
-            command = TextFormatCommand(self.main.image_viewer, item)
-            item.set_alignment(QtCore.Qt.AlignmentFlag.AlignCenter)
-            command.finalize_new_state()
-            self.main.push_command(command)
+        self._apply_format_to_selected(
+            "change_alignment",
+            lambda item: item.set_alignment(QtCore.Qt.AlignmentFlag.AlignCenter),
+        )
 
     def right_align(self):
-        if self.main.curr_tblock_item:
-            item = self.main.curr_tblock_item
-            command = TextFormatCommand(self.main.image_viewer, item)
-            item.set_alignment(QtCore.Qt.AlignmentFlag.AlignRight)
-            command.finalize_new_state()
-            self.main.push_command(command)
+        self._apply_format_to_selected(
+            "change_alignment",
+            lambda item: item.set_alignment(QtCore.Qt.AlignmentFlag.AlignRight),
+        )
+
+    def center_all_text(self):
+        """Centra tutte le caselle di testo della pagina sui rispettivi balloon."""
+        moves = []
+        for text_item in list(self.main.image_viewer.text_items):
+            blk = find_block_for_item(text_item, self.main.blk_list)
+            if blk is None:
+                continue
+            old, new = center_text_item_on_block(text_item, blk)
+            if old != new:
+                moves.append({'item': text_item, 'old': old, 'new': new})
+
+        if moves:
+            from app.ui.commands.text_centering import TextItemsPositionCommand
+            self.main.push_command(
+                TextItemsPositionCommand(
+                    moves, controller=self.main, text="Centra testi"
+                )
+            )
+            self.main.mark_project_dirty()
+
+    def open_translation_editor(self):
+        """Apre il popup 'La Traduzione' con le traduzioni di TUTTE le pagine."""
+        entries = []
+        viewer = self.main.image_viewer
+        files = self.main.image_files or []
+        try:
+            idx = self.main.curr_img_idx
+            current_file = files[idx] if 0 <= idx < len(files) else None
+        except (TypeError, ValueError):
+            current_file = None
+
+        for page_number, file_path in enumerate(files, start=1):
+            state = self.main.image_states.get(file_path, {}) or {}
+            if file_path is not None and current_file is not None and \
+                    os.path.normcase(file_path) == os.path.normcase(current_file):
+                # Pagina visibile: usa le caselle in scena + blk_list corrente.
+                page_blocks = []
+                seen = set()
+                for item in viewer.text_items:
+                    blk = find_block_for_item(item, self.main.blk_list)
+                    if blk is None or id(blk) in seen:
+                        continue
+                    seen.add(id(blk))
+                    page_blocks.append(blk)
+                for blk in self.main.blk_list:
+                    if id(blk) not in seen:
+                        seen.add(id(blk))
+                        page_blocks.append(blk)
+            else:
+                page_blocks = state.get('blk_list') or state.get('text_blocks') or []
+
+            page_label = f"{self.main.tr('Page')} {page_number}"
+            for blk in page_blocks:
+                entries.append((page_label, file_path, blk))
+
+        if not entries:
+            QtWidgets.QMessageBox.information(
+                self.main,
+                self.main.tr("Nessun blocco"),
+                self.main.tr("Nessun blocco di testo rilevato."),
+            )
+            return
+
+        dialog = TranslationEditorDialog(entries, self.main)
+        if dialog.exec() != QtWidgets.QDialog.DialogCode.Accepted:
+            return
+
+        changes = dialog.changes()
+        if not changes:
+            return
+        self.main.push_command(TranslationBatchCommand(changes, self.main))
+
+        # Aggiorna il campo TARGET se il blocco corrente e' stato modificato.
+        current = self.main.curr_tblock
+        if current is not None:
+            self.main.t_text_edit.blockSignals(True)
+            self.main.t_text_edit.setPlainText(
+                str(getattr(current, 'translation', '') or '')
+            )
+            self.main.t_text_edit.blockSignals(False)
 
     def bold(self):
-        if self.main.curr_tblock_item:
-            item = self.main.curr_tblock_item
-            command = TextFormatCommand(self.main.image_viewer, item)
-            state = self.main.bold_button.isChecked()
-            item.set_bold(state)
-            command.finalize_new_state()
-            self.main.push_command(command)
+        state = self.main.bold_button.isChecked()
+        self._apply_format_to_selected(
+            "change_bold",
+            lambda item: item.set_bold(state),
+        )
 
     def italic(self):
-        if self.main.curr_tblock_item:
-            item = self.main.curr_tblock_item
-            command = TextFormatCommand(self.main.image_viewer, item)
-            state = self.main.italic_button.isChecked()
-            item.set_italic(state)
-            command.finalize_new_state()
-            self.main.push_command(command)
+        state = self.main.italic_button.isChecked()
+        self._apply_format_to_selected(
+            "change_italic",
+            lambda item: item.set_italic(state),
+        )
 
     def underline(self):
-        if self.main.curr_tblock_item:
-            item = self.main.curr_tblock_item
-            command = TextFormatCommand(self.main.image_viewer, item)
-            state = self.main.underline_button.isChecked()
-            item.set_underline(state)
-            command.finalize_new_state()
-            self.main.push_command(command)
+        state = self.main.underline_button.isChecked()
+        self._apply_format_to_selected(
+            "change_underline",
+            lambda item: item.set_underline(state),
+        )
+
+    # Rimozione degli a capo dal campo TARGET -----------------------------
+    def _remove_newlines_from_item(self, text_item: TextBlockItem) -> bool:
+        """Toglie tutti gli a capo dal testo di una casella (e dal suo blocco)."""
+        old_text = text_item.toPlainText()
+        new_text = normalize_newlines(old_text)
+        if new_text == old_text:
+            return False
+
+        # Delta basato sul documento: conserva il Grassetto/Corsivo/Sottolineato
+        # applicato alle parti di testo che non vengono modificate.
+        self._apply_text_item_text_delta(text_item, new_text)
+        self.update_text_block_from_item(text_item, new_text)
+        return True
+
+    def remove_newlines_from_target(self):
+        """Pulsante 'a capo': pulisce il testo TARGET delle caselle selezionate."""
+        items = self._selected_text_items()
+        if not items:
+            # Nessuna casella selezionata: agisce comunque sul campo TARGET.
+            edit = self.main.t_text_edit
+            old_text = edit.toPlainText()
+            new_text = normalize_newlines(old_text)
+            if new_text == old_text:
+                return
+            edit.blockSignals(True)
+            edit.setPlainText(new_text)
+            edit.blockSignals(False)
+            if self.main.curr_tblock:
+                self.main.curr_tblock.translation = new_text
+            self.main.mark_project_dirty()
+            return
+
+        stack = self.main.undo_group.activeStack()
+        macro = bool(stack) and len(items) > 1
+        changed = False
+        try:
+            if macro:
+                stack.beginMacro("remove_newlines")
+            for item in items:
+                if item and item in self.main.image_viewer._scene.items():
+                    changed = self._remove_newlines_from_item(item) or changed
+            if changed:
+                self._commit_pending_text_command()
+        finally:
+            if macro:
+                stack.endMacro()
+        if changed:
+            self.main.mark_project_dirty()
+
+    def on_resize_widened(self, text_item: TextBlockItem):
+        """Allargando una casella si tolgono automaticamente tutti gli a capo."""
+        if self._remove_newlines_from_item(text_item):
+            self._commit_pending_text_command()
+            self.main.mark_project_dirty()
 
     def on_outline_color_change(self):
         outline_color = self.main.get_color()
@@ -575,40 +850,40 @@ class TextController:
                 f"background-color: {outline_color.name()}; border: none; border-radius: 5px;"
             )
             self.main.outline_font_color_button.setProperty('selected_color', outline_color.name())
-            outline_width = float(self.main.outline_width_dropdown.currentText())
-
-            if self.main.curr_tblock_item and self.main.outline_checkbox.isChecked():
-                item = self.main.curr_tblock_item
-                command = TextFormatCommand(self.main.image_viewer, item)
-                item.set_outline(outline_color, outline_width)
-                command.finalize_new_state()
-                self.main.push_command(command)
+            if self._selected_text_items() and self.main.outline_checkbox.isChecked():
+                outline_width = _safe_float(self.main.outline_width_dropdown.currentText(), 1.0)
+                self._apply_format_to_selected(
+                    "change_outline_color",
+                    lambda item: item.set_outline(outline_color, outline_width),
+                )
 
     def on_outline_width_change(self, outline_width):
-        if self.main.curr_tblock_item and self.main.outline_checkbox.isChecked():
-            item = self.main.curr_tblock_item
-            command = TextFormatCommand(self.main.image_viewer, item)
-            outline_width = float(self.main.outline_width_dropdown.currentText())
+        if self._selected_text_items() and self.main.outline_checkbox.isChecked():
+            width = _safe_float(self.main.outline_width_dropdown.currentText(), 1.0)
             color_str = self.main.outline_font_color_button.property('selected_color')
             color = QColor(color_str)
-            item.set_outline(color, outline_width)
-            command.finalize_new_state()
-            self.main.push_command(command)
+            self._apply_format_to_selected(
+                "change_outline_width",
+                lambda item: item.set_outline(color, width),
+            )
 
     def toggle_outline_settings(self, state):
-        enabled = True if state == 2 else False
-        if self.main.curr_tblock_item:
-            item = self.main.curr_tblock_item
-            command = TextFormatCommand(self.main.image_viewer, item)
-            if not enabled:
-                item.set_outline(None, None)
-            else:
-                outline_width = float(self.main.outline_width_dropdown.currentText())
-                color_str = self.main.outline_font_color_button.property('selected_color')
-                color = QColor(color_str)
-                item.set_outline(color, outline_width)
-            command.finalize_new_state()
-            self.main.push_command(command)
+        enabled = state == 2
+        if not self._selected_text_items():
+            return
+        if not enabled:
+            self._apply_format_to_selected(
+                "change_outline_settings",
+                lambda item: item.set_outline(None, None),
+            )
+            return
+        width = _safe_float(self.main.outline_width_dropdown.currentText(), 1.0)
+        color_str = self.main.outline_font_color_button.property('selected_color')
+        color = QColor(color_str)
+        self._apply_format_to_selected(
+            "change_outline_settings",
+            lambda item: item.set_outline(color, width),
+        )
 
     # Widget helpers
     def block_text_item_widgets(self, widgets):
@@ -879,13 +1154,14 @@ class TextController:
                             italic=italic,
                             underline=underline,
                             direction=direction,
-                            position=(x1, y1),
+                            position=centered_position(blk, rendered_width, rendered_height),
                             rotation=blk.angle,
                             scale=1.0,
                             transform_origin=blk.tr_origin_point if blk.tr_origin_point else (0, 0),
                             width=rendered_width,
                             height=rendered_height,
                             vertical=vertical,
+                            block_center=block_center(blk),
                         )
                         new_text_items_state.append(text_props.to_dict())
 
@@ -1003,10 +1279,14 @@ class TextController:
             )
 
     def on_render_complete(self, rendered_image: np.ndarray):
-        # self.main.set_image(rendered_image) 
+        # self.main.set_image(rendered_image)
         self.main.loading.setVisible(False)
         self.main.enable_hbutton_group()
         self._end_render_macro()
+        # Anche il render a pagina singola passa da qui: applica il bordo
+        # cumulativo come le altre operazioni manuali.
+        if hasattr(self.main, "on_manual_finished"):
+            self.main.on_manual_finished()
 
     def render_settings(self) -> TextRenderingSettings:
         target_lang = self.main.lang_mapping.get(self.main.t_combo.currentText(), None)

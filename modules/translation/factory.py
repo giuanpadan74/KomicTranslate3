@@ -10,6 +10,7 @@ from .llm.claude import ClaudeTranslation
 from .llm.gemini import GeminiTranslation
 from .llm.deepseek import DeepseekTranslation
 from .llm.custom import CustomTranslation
+from .gemini_browser import GeminiBrowserTranslation
 from .user import UserTranslator
 from app.account.auth.token_storage import get_token
 
@@ -33,6 +34,13 @@ class TranslationFactory:
         "Gemini": GeminiTranslation,
         "Deepseek": DeepseekTranslation,
         "Custom": CustomTranslation
+    }
+
+    # Motori che girano su una finestra browser (nessuna API key).
+    # Controllati PRIMA di tutto: la chiave contiene "Gemini" e andrebbe
+    # altrimenti catturata dal substring match di LLM_ENGINE_IDENTIFIERS.
+    BROWSER_ENGINES = {
+        "Gemini browser": GeminiBrowserTranslation,
     }
     
     DEFAULT_LLM_ENGINE = GPTTranslation
@@ -78,6 +86,10 @@ class TranslationFactory:
         """Get the appropriate engine class based on translator key."""
 
         access_token = get_token("access_token")
+        if translator_key in cls.BROWSER_ENGINES:
+            # Gemini browser non usa l'account dell'app: gira sul browser.
+            return cls.BROWSER_ENGINES[translator_key]
+
         if access_token and translator_key not in ['Custom']:
             return UserTranslator
 
