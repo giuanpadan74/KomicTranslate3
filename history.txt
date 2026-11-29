@@ -4,8 +4,25 @@ nasce l'esigenza di personalizzare il progetto per rendere le operazioni di OCR 
 
 (modifiche in ordine inverso)
 
+ATTENZIONE!
+La modalità .ctpr non registra pennello, FIX IT  -> RISOLTO in 3.0.2
+
+30 novembre 2026  (v3.0.2)
+- FIX: il pennello (tratti vettoriali) ora viene memorizzato correttamente
+  nei progetti .ctpr. Causa: i tratti ricaricati avevano zValue 0 e finivano
+  sotto l'immagine di sfondo; ora lo zValue viene salvato e ripristinato (0.8).
+- FIX: undo/redo del pennello (BrushStrokeCommand, ClearBrushStrokesCommand,
+  EraseUndoCommand): lo zValue viene ora salvato/ripristinato in PathCommandBase.
+- FIX: immagine incollata/applicata da GVB (Gemini Browser): la patch ora
+  aggiorna image_data e image_history, quindi sopravvive al cambio pagina
+  e al salvataggio/riapertura del progetto.
+- FIX: controllo aggiornamenti all'avvio disattivato (resta il pulsante
+  manuale "Check Update" nelle impostazioni).
+- versione aggiornata a 3.0.2 in tutti i file di build/docs/workflows.
+
 29 novembre 2026
 - gestione font
+- in modalità manuale si può fare: Rileva -> Traduci -> Renderizza
 
 28 novembre 2026
 - aggiunti strumenti Painting

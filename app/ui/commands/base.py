@@ -30,6 +30,7 @@ class PathProperties(TypedDict):
     pen: str  # HexArgb color string
     brush: str  # HexArgb color string
     width: int
+    z: float  # z-value: i tratti vanno sopra la foto (0.8)
     pen_settings: PenSettings
 
 class PathCommandBase:
@@ -43,6 +44,7 @@ class PathCommandBase:
             'pen': path_item.pen().color().name(QColor.HexArgb),
             'brush': path_item.brush().color().name(QColor.HexArgb),
             'width': path_item.pen().width(),
+            'z': path_item.zValue(),
             'pen_settings': {
                 'color': path_item.pen().color(),
                 'width': path_item.pen().width(),
@@ -70,7 +72,10 @@ class PathCommandBase:
         if properties['brush'] == "#80ff0000":
             brush_color = QColor(properties['brush'])
             path_item.setBrush(QBrush(brush_color))
-            
+
+        # Senza zValue il tratto ricreato finisce sotto la foto (zValue 0).
+        path_item.setZValue(properties.get('z', 0.8))
+
         return path_item
 
     @staticmethod

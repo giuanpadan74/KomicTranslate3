@@ -251,7 +251,8 @@ class DrawingManager:
                     'path': item.path(),
                     'pen': item.pen().color().name(QColor.HexArgb),
                     'brush': item.brush().color().name(QColor.HexArgb),
-                    'width': item.pen().width()
+                    'width': item.pen().width(),
+                    'z': item.zValue()
                 })
         return strokes
 
@@ -266,10 +267,15 @@ class DrawingManager:
             pen.setJoinStyle(Qt.RoundJoin)
             brush = QBrush(QColor(stroke['brush']))
             if brush.color() == QColor("#80ff0000"):
-                self._scene.addPath(stroke['path'], pen, brush)
+                item = self._scene.addPath(stroke['path'], pen, brush)
             else:
-                self._scene.addPath(stroke['path'], pen)
-                
+                item = self._scene.addPath(stroke['path'], pen)
+            # I tratti appena disegnati hanno zValue 0.8 (vedi start_stroke):
+            # senza questo, quelli ricaricati finiscono sotto la foto (zValue 0)
+            # e non si vedono, pur essendo correttamente nel modello.
+            item.setZValue(stroke.get('z', 0.8))
+        self._scene.update()
+
     def clear_brush_strokes(self, page_switch=False):
         if page_switch:      
             items_to_remove = [item for item in self._scene.items()

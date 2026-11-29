@@ -61,12 +61,12 @@ jobs:
       - name: Build DMG (${{ matrix.arch }})
         run: |
           chmod +x installer/builddmg.sh
-          ./installer/builddmg.sh 3.0.1 '${{ matrix.dmg_suffix }}'
+          ./installer/builddmg.sh 3.0.2 '${{ matrix.dmg_suffix }}'
 
       - name: Upload DMG artifact (${{ matrix.arch }})
         uses: actions/upload-artifact@v6
         with:
           name: ${{ matrix.artifact }}
-          path: dist/kt-3.0.1-mac${{ matrix.dmg_suffix }}.dmg
+          path: dist/kt-3.0.2-mac${{ matrix.dmg_suffix }}.dmg
           if-no-files-found: error
           retention-days: 30

@@ -72,6 +72,21 @@ class WorkspaceMixin:
             self.clean_button,
             self.render_button,
         ) = self.hbutton_group.get_button_group().buttons()
+
+        # Rileva / Traduci / Renderizza sono le tre azioni "principali":
+        # carattere piu' grande e grassetto per distinguerle dalle altre.
+        # Il nome oggetto e' agganciato a una regola dedicata in main.qss
+        # (con !important, cosi' vince sul font-weight:400 globale).
+        for button in (self.detect_button, self.translate_manual_button, self.render_button):
+            button.setObjectName("primaryOperation")
+            font = QtGui.QFont(button.font())
+            font.setBold(True)
+            if font.pointSizeF() > 0:
+                font.setPointSizeF(font.pointSizeF() + 1)
+            else:
+                font.setPixelSize(font.pixelSize() + 2)
+            button.setFont(font)
+
         self._pipeline_button_policies = [
             button.sizePolicy()
             for button in self.hbutton_group.get_button_group().buttons()

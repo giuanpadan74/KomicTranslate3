@@ -20,6 +20,12 @@ class RegionPatchCommand(QUndoCommand):
         if pixmap is None or pixmap.isNull():
             return
         self.controller.image_viewer.setPhoto(pixmap)
+        # Mantieni image_data allineata al pixmap, altrimenti al cambio pagina
+        # verrebbe ricaricata l'immagine vecchia e la patch (o l'undo) sparirebbe.
+        try:
+            self.controller.image_viewer.drawing_manager._sync_image_data(pixmap)
+        except Exception:
+            pass
 
     def redo(self):
         if self.skip_redo:

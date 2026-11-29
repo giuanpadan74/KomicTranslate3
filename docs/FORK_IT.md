@@ -1,6 +1,6 @@
 # 🛠️ KomicTranslate3 — Guida alle funzionalità del fork (Italiano)
 
-> 🍴 **KomicTranslate3** è un fork comunitario di [ogkalu2/comic-translate](https://github.com/ogkalu2/comic-translate), basato sulla versione upstream **v2.8.9** (commit `8977b91`). I distribuibili portano il numero di versione **3.0.1**.
+> 🍴 **KomicTranslate3** è un fork comunitario di [ogkalu2/comic-translate](https://github.com/ogkalu2/comic-translate), basato sulla versione upstream **v2.8.9** (commit `8977b91`). I distribuibili portano il numero di versione **3.0.2**.
 >
 > 🎯 **Obiettivo:** rendere la catena OCR → traduzione → rendering più rapida, economica e facile da correggere — incluso un percorso basato sul browser che **non richiede chiavi API**.
 >
@@ -201,7 +201,7 @@ Tutte le nuove azioni rispettano il focus dei campi di testo e richiedono un'are
 ## 📦 8. Build, installer e CI
 
 * 🪟 **Windows** — `crea_setup.bat` crea `dist/KomicTranslate3_<data>.exe`: installer guidato (splash KT3) che scarica Python se manca, crea il venv, installa `requirements.txt`, verifica gli import e crea `avvia.exe`. `avvia.bat` è un launcher leggero dai sorgenti.
-* 🍎 **macOS** — `.github/workflows/build-macos-dmg.yml` (attivo anche sui tag `v*`) crea **due** DMG tramite matrix: `kt-3.0.1-mac.dmg` (Apple Silicon, `macos-latest`) e `kt-3.0.1-mac-intel.dmg` (Intel, `macos-15-intel`), usando `installer/ct-mac.spec` + `builddmg.sh` (`create-dmg` o `hdiutil` nativo). Bundle id `com.komictranslate.kt3`, deployment target macOS 12+; non firmato, quindi al primo avvio usare clic destro → Apri.
+* 🍎 **macOS** — `.github/workflows/build-macos-dmg.yml` (attivo anche sui tag `v*`) crea **due** DMG tramite matrix: `kt-3.0.2-mac.dmg` (Apple Silicon, `macos-latest`) e `kt-3.0.2-mac-intel.dmg` (Intel, `macos-15-intel`), usando `installer/ct-mac.spec` + `builddmg.sh` (`create-dmg` o `hdiutil` nativo). Bundle id `com.komictranslate.kt3`, deployment target macOS 12+; non firmato, quindi al primo avvio usare clic destro → Apri.
 * ☁️ **CI** — nuovo `.github/workflows/build-windows.yml` produce lo stesso installer nel cloud; artefatti `KomicTranslate3-Windows` / `KomicTranslate3-macOS`.
 * 🎨 **Branding** — nuovo scudo KT3 (`KT3.webp`) da cui `installer/make_icons.py` genera tutte le icone `.ico`, `.icns` e lo splash.
 * 📖 **BUILD.md** (in italiano) documenta la procedura di rilascio completa. Gli artefatti di build (`dist/`, `Backups/`, `avvia.exe`, `.spec` datati) sono esclusi da git.

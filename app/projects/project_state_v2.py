@@ -374,9 +374,11 @@ def save_state_to_proj_file_v2(comic_translate: "ComicTranslate", file_name: str
     )
 
     page_rows: dict[str, bytes] = {}
+
     for page_path in page_paths:
+        img_state = comic_translate.image_states.get(page_path, {}) or {}
         row_payload = {
-            "image_state": comic_translate.image_states.get(page_path, {}),
+            "image_state": img_state,
             "image_file_ref": image_files_references.get(page_path),
             "image_data_ref": image_data_references.get(page_path),
             "image_history_refs": image_history_references.get(page_path, []),

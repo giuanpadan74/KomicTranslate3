@@ -1,3 +1,4 @@
+import numpy as np
 from PySide6 import QtCore, QtGui
 
 from app.ui.messages import Messages
@@ -28,6 +29,28 @@ class GvbPatchApplier:
             Messages.show_error(self.host, 'Patch fallita', 'Impossibile applicare la patch alla tavola.')
             return
         self.current_qimage_setter(result_image)
+
+        # Aggiorna anche l'immagine di sfondo del controller e la history:
+        # senza questo la patch resta solo sul pixmap visivo e sparisce al
+        # cambio pagina (che ricarica da image_data) e al salvataggio progetto
+        # (che imballa i blob da image_history, non image_data).
+        try:
+            rgb = result_image.convertToFormat(QtGui.QImage.Format.Format_RGB888)
+            w, h = rgb.width(), rgb.height()
+            ptr = rgb.bits()
+            arr = np.array(ptr).reshape(h, rgb.bytesPerLine())[:, :w * 3]
+            arr = arr.reshape(h, w, 3).copy()
+            image_ctrl = getattr(self.host, 'image_ctrl', None)
+            if image_ctrl is not None and self.host.curr_img_idx >= 0:
+                file_path = self.host.image_files[self.host.curr_img_idx]
+                # Registra una nuova versione su disco (temp file + history),
+                # cosi' la patch sopravvive anche a save/riapertura del progetto.
+                # SetImageCommand.__init__ chiama gia' update_image_history.
+                from app.ui.commands.image import SetImageCommand
+                SetImageCommand(self.host, file_path, arr, display=False)
+        except Exception:
+            pass
+
         self.session.status = 'applied'
         saver = getattr(self.host, '_schedule_save_current_image_state', None)
         if callable(saver):

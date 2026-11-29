@@ -685,6 +685,7 @@ class ManualWorkflowController:
             if hasattr(self.main, "clear_operation_highlights"):
                 self.main.clear_operation_highlights()
             self.main._current_manual_operation = None
+            self.main.on_manual_finished()
             return
 
         selected_paths = self._selected_page_paths()
@@ -742,6 +743,9 @@ class ManualWorkflowController:
                     try:
                         if patches:
                             self.main.image_ctrl.on_inpaint_patches_processed(patches, file_path)
+                            state = self.main.image_states.get(file_path)
+                            if state is not None:
+                                state["clean_done"] = True
                     finally:
                         if stack is not None:
                             stack.endMacro()
@@ -773,12 +777,25 @@ class ManualWorkflowController:
             self.main.loading.setVisible(True)
             self.main.disable_hbutton_group()
             self.main.begin_undo_macro("inpaint")
+            current_file = self._current_file_path()
+
+            def on_inpaint_complete(patch_list):
+                self.main.pipeline.inpaint_complete(patch_list)
+                if current_file is not None:
+                    state = self.main.image_states.get(current_file)
+                    if state is not None:
+                        state["clean_done"] = True
+
             self.main.run_threaded(
                 self.main.pipeline.inpaint,
-            self.main.pipeline.inpaint_complete,
+                on_inpaint_complete,
                 self.main.default_error_handler,
                 self.main.on_manual_finished,
             )
+        else:
+            # Nothing to clean: still finish the manual operation so a
+            # chained Render continuation can move on.
+            self.main.on_manual_finished()
 
     def blk_detect_segment(
         self, 
@@ -799,6 +816,16 @@ class ManualWorkflowController:
         self.main.end_undo_macro()
 
     def load_segmentation_points(self) -> None:
+        if not self.main.image_viewer.hasPhoto():
+            self.main.on_manual_finished()
+            return
+
+        # New segmentation strokes invalidate any previous inpaint result.
+        for file_path in self._selected_page_paths():
+            state = self.main.image_states.get(file_path)
+            if state is not None:
+                state["clean_done"] = False
+
         if self.main.image_viewer.hasPhoto():
             self.main.text_ctrl.clear_text_edits()
             self.main.set_tool("brush")

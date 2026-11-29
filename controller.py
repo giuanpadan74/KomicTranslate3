@@ -158,8 +158,9 @@ class ComicTranslate(ComicTranslateUI):
         # Populate the home screen with any previously-saved recent projects
         self.startup_home.populate(self.project_ctrl.get_recent_projects())
         
-        # Check for updates in background
-        self.settings_page.check_for_updates(is_background=True)
+        # Controllo aggiornamenti all'avvio disattivato: l'utente può sempre
+        # avviarlo manualmente dal pulsante "Check Update" nelle impostazioni.
+        # self.settings_page.check_for_updates(is_background=True)
 
         self._processing_page_change = False  # Flag to prevent recursive page change handling
 
@@ -585,11 +586,13 @@ class ComicTranslate(ComicTranslateUI):
                 stack.endMacro()
 
     def batch_mode_selected(self):
+        self._render_chain = []
         self.disable_hbutton_group()
         self.batch_gate_ctrl.apply()
         self.cancel_button.setEnabled(True)
 
     def manual_mode_selected(self):
+        self._render_chain = []
         self.enable_hbutton_group()
         self.batch_gate_ctrl.apply()
         self.cancel_button.setEnabled(False)
@@ -606,6 +609,11 @@ class ComicTranslate(ComicTranslateUI):
             manual = getattr(self, "manual_radio", None)
             if manual is None or manual.isChecked():
                 self.highlight_operation(operation)
+
+        # Continue a chained Render (Segment -> Clean -> Render) once the
+        # previous step finished and the UI is usable again.
+        if getattr(self, "_render_chain", None):
+            QtCore.QTimer.singleShot(0, self, self._run_render_chain_step)
 
     def run_threaded(self, callback: Callable, result_callback: Callable=None,
                     error_callback: Callable=None, finished_callback: Callable=None,
@@ -625,12 +633,15 @@ class ComicTranslate(ComicTranslateUI):
         self.task_runner_ctrl.clear_operation_queue()
 
     def cancel_current_task(self):
+        self._render_chain = []
         self.task_runner_ctrl.cancel_current_task()
 
     def run_finish_only(self, finished_callback: Callable, error_callback: Callable = None):
         self.task_runner_ctrl.run_finish_only(finished_callback, error_callback)
 
     def default_error_handler(self, error_tuple: Tuple):
+        # A failed step must not let a chained Render continue.
+        self._render_chain = []
         exctype, value, traceback_str = error_tuple
         
         # Handle specific exceptions
@@ -1090,6 +1101,11 @@ class ComicTranslate(ComicTranslateUI):
 
     def block_detect(self, load_rects: bool = True):
         self._begin_manual_operation(0)
+        # New boxes make any previous inpaint result obsolete.
+        for file_path in self.get_selected_page_paths():
+            state = self.image_states.get(file_path)
+            if state is not None:
+                state["clean_done"] = False
         self.manual_workflow_ctrl.block_detect(load_rects)
 
     def finish_ocr_translate(self, single_block=False):
@@ -1103,9 +1119,46 @@ class ComicTranslate(ComicTranslateUI):
         self._begin_manual_operation(2)
         self.manual_workflow_ctrl.translate_image(single_block)
 
+    def _render_prep_needed(self) -> list[str]:
+        """Which of Segment/Clean still need to run before Render."""
+        paths = self.get_selected_page_paths()
+        if not paths or not self.image_viewer.hasPhoto():
+            return []
+        states = [self.image_states.get(path, {}) for path in paths]
+        if all(state.get("clean_done") for state in states):
+            return []
+        if all(state.get("brush_strokes") for state in states):
+            return ["clean"]
+        return ["segment", "clean"]
+
+    def _run_render_chain_step(self):
+        chain = getattr(self, "_render_chain", None)
+        if not chain:
+            return
+        step = chain.pop(0)
+        if step == "segment":
+            self._begin_manual_operation(3)
+            self.manual_workflow_ctrl.load_segmentation_points()
+        elif step == "clean":
+            self._begin_manual_operation(4)
+            self.manual_workflow_ctrl.inpaint_and_set()
+        else:  # render
+            if (not self.image_viewer.hasPhoto()
+                    or not self.font_dropdown.currentText().strip()):
+                self.on_manual_finished()
+                return
+            self._begin_manual_operation(5)
+            self.text_ctrl.render_text()
+
     def render_manual_text(self):
-        self._begin_manual_operation(5)
-        self.text_ctrl.render_text()
+        """Render, running the missing prep steps first when necessary."""
+        prep = self._render_prep_needed()
+        if not prep:
+            self._begin_manual_operation(5)
+            self.text_ctrl.render_text()
+            return
+        self._render_chain = prep + ["render"]
+        self._run_render_chain_step()
 
     def _get_visible_text_items(self):
         return self.manual_workflow_ctrl._get_visible_text_items()

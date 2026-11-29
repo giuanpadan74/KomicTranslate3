@@ -1013,7 +1013,11 @@ class ImageStateController:
             self.main.loaded_images.append(file_path)
             if len(self.main.loaded_images) > self.main.max_images_in_memory:
                 oldest_image = self.main.loaded_images.pop(0)
-                del self.main.image_data[oldest_image]
+                # oldest_image may not be in image_data (e.g. after loading a
+                # project whose manifest lists more pages than are held in
+                # memory), so pop with a default instead of del to avoid
+                # raising KeyError mid-navigation.
+                self.main.image_data.pop(oldest_image, None)
                 self.main.in_memory_history[oldest_image] = []
 
                 self.main.in_memory_patches.pop(oldest_image, None)
@@ -1125,10 +1129,17 @@ class ImageStateController:
     def save_image_state(self, file: str):
         # For regular mode only
         skip_status = self.main.image_states.get(file, {}).get('skip', False)
+        brush_strokes = self.main.image_viewer.save_brush_strokes()
+        # Se la scena è stata pulita (es. cambio pagina) ma image_states ha già
+        # degli stroke salvati per questa pagina, non li resettiamo a [].
+        if not brush_strokes and file in self.main.image_states:
+            existing = self.main.image_states[file].get('brush_strokes')
+            if existing:
+                brush_strokes = existing
         self.main.image_states[file] = self._build_image_state(
             file,
             self.main.image_viewer.save_state(),
-            self.main.image_viewer.save_brush_strokes(),
+            brush_strokes,
             self.main.blk_list.copy(),
             skip_status,
         )
