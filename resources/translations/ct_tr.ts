@@ -2210,6 +2210,21 @@ Başlamak için bir proje açın veya oluşturun.</translation>
         <source>Render Text in UpperCase</source>
         <translation>Metni Büyük Harflerle Renderla</translation>
     </message>
+    <message>
+        <location filename="../../app/ui/settings/text_rendering_page.py" line="67" />
+        <source>Available Fonts:</source>
+        <translation>Kullanılabilir yazı tipleri:</translation>
+    </message>
+    <message>
+        <location filename="../../app/ui/settings/text_rendering_page.py" line="80" />
+        <source>Select All</source>
+        <translation>Tümünü seç</translation>
+    </message>
+    <message>
+        <location filename="../../app/ui/settings/text_rendering_page.py" line="81" />
+        <source>Deselect All</source>
+        <translation>Tümünü kaldır</translation>
+    </message>
 </context>
 <context>
     <name>ToolsPage</name>

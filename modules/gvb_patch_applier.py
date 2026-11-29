@@ -29,5 +29,11 @@ class GvbPatchApplier:
             return
         self.current_qimage_setter(result_image)
         self.session.status = 'applied'
-        self.host._schedule_save_current_image_state(100)
+        saver = getattr(self.host, '_schedule_save_current_image_state', None)
+        if callable(saver):
+            saver(100)
+        else:
+            image_ctrl = getattr(self.host, 'image_ctrl', None)
+            if image_ctrl is not None:
+                image_ctrl.save_current_image_state()
         Messages.show_info(self.host, 'Patch applicata', 'La porzione modificata è stata reintegrata.', duration=4)

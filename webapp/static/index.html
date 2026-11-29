@@ -1,0 +1,143 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111827">
+<title>🛠️ KomicTranslate3 Web</title>
+<style>
+  :root { color-scheme: dark; --bg:#0f172a; --card:#1e293b; --fg:#e2e8f0; --accent:#38bdf8; --ok:#22c55e; --err:#f87171; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:16px/1.5 system-ui,sans-serif; }
+  header { padding:1.2rem; text-align:center; background:linear-gradient(135deg,#1e3a8a,#0f172a); }
+  header h1 { margin:0; font-size:1.5rem; }
+  header p { margin:.3rem 0 0; opacity:.75; font-size:.85rem; }
+  main { max-width:720px; margin:0 auto; padding:1rem; }
+  .card { background:var(--card); border-radius:14px; padding:1rem; margin-bottom:1rem; }
+  label { display:block; margin:.6rem 0 .25rem; font-weight:600; font-size:.9rem; }
+  select,input,button { font:inherit; }
+  select,input { width:100%; padding:.6rem; border-radius:8px; border:1px solid #475569; background:#0f172a; color:var(--fg); }
+  button { width:100%; padding:.75rem; border:0; border-radius:10px; background:var(--accent); color:#06283d; font-weight:700; cursor:pointer; margin-top:1rem; }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  #drop { border:2px dashed #475569; border-radius:12px; padding:1.5rem; text-align:center; cursor:pointer; }
+  #drop.over { border-color:var(--accent); background:#1e293b; }
+  #files { margin-top:.6rem; font-size:.85rem; opacity:.8; }
+  progress { width:100%; height:14px; }
+  .status { margin-top:.6rem; font-size:.9rem; }
+  .ok { color:var(--ok); } .err { color:var(--err); }
+  a.download { display:block; text-align:center; padding:.8rem; border-radius:10px; background:var(--ok); color:#052e16; font-weight:700; text-decoration:none; margin-top:1rem; }
+  small { opacity:.65; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🛠️ KomicTranslate3 Web</h1>
+  <p>📚 Comics &amp; manga translation · 🌐 works on Android, iOS and PC</p>
+</header>
+<main>
+  <section class="card">
+    <label for="source">🗣️ Source language / Lingua sorgente</label>
+    <select id="source">
+      <option>Japanese</option><option>Korean</option><option>Chinese</option>
+      <option>French</option><option>Spanish</option><option>German</option>
+      <option>Italian</option><option>English</option><option>Russian</option>
+    </select>
+    <label for="target">🎯 Target language / Lingua target</label>
+    <select id="target">
+      <option>Italian</option><option>English</option><option>French</option>
+      <option>Spanish</option><option>German</option><option>Japanese</option>
+      <option>Korean</option><option>Chinese</option><option>Russian</option>
+    </select>
+    <label for="translator">🤖 Translator / Traduttore</label>
+    <select id="translator">
+      <option value="gemini">Gemini API</option>
+      <option value="gpt">OpenAI GPT</option>
+      <option value="claude">Claude</option>
+    </select>
+    <label for="token">🔑 API key (only if the server requires it / solo se richiesta)</label>
+    <input id="token" type="password" placeholder="KT3_WEB_TOKEN (stored in this browser only)">
+  </section>
+
+  <section class="card">
+    <div id="drop">📥 Drop images / ZIP / CBZ here<br><small>or tap to choose files</small></div>
+    <input id="file" type="file" multiple accept="image/*,.zip,.cbz" hidden>
+    <div id="files">No files selected / Nessun file selezionato</div>
+    <button id="start">🚀 Translate / Traduci</button>
+  </section>
+
+  <section class="card" id="progressCard" hidden>
+    <progress id="bar" value="0" max="100"></progress>
+    <div class="status" id="status">Queued…</div>
+  </section>
+
+  <section class="card" id="resultCard" hidden>
+    <h3>✅ Done / Completato</h3>
+    <a class="download" id="download" download>⬇️ Download translated ZIP</a>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let chosen = [];
+const drop = $('drop'), fileInput = $('file');
+
+drop.onclick = () => fileInput.click();
+drop.ondragover = e => { e.preventDefault(); drop.classList.add('over'); };
+drop.ondragleave = () => drop.classList.remove('over');
+drop.ondrop = e => { e.preventDefault(); drop.classList.remove('over'); addFiles(e.dataTransfer.files); };
+fileInput.onchange = () => addFiles(fileInput.files);
+
+function addFiles(list) {
+  chosen = Array.from(list);
+  $('files').textContent = chosen.length ? chosen.map(f => f.name).join(', ') : 'No files selected / Nessun file selezionato';
+}
+
+function headers() {
+  const t = $('token').value.trim();
+  return t ? {'X-API-Key': t} : {};
+}
+
+$('start').onclick = async () => {
+  if (!chosen.length) { alert('Select at least one file / Seleziona almeno un file'); return; }
+  const fd = new FormData();
+  chosen.forEach(f => fd.append('files', f));
+  fd.append('source_lang', $('source').value);
+  fd.append('target_lang', $('target').value);
+  fd.append('translator', $('translator').value);
+  $('start').disabled = true;
+  $('progressCard').hidden = false;
+  $('resultCard').hidden = true;
+  $('status').textContent = 'Uploading… / Caricamento…';
+  try {
+    const res = await fetch('/api/jobs', {method:'POST', body:fd, headers:headers()});
+    if (!res.ok) throw new Error((await res.json()).detail || res.statusText);
+    const job = await res.json();
+    poll(job.id);
+  } catch (e) { fail(e.message); }
+};
+
+function fail(msg) {
+  $('status').className = 'status err';
+  $('status').textContent = '❌ ' + msg;
+  $('start').disabled = false;
+}
+
+async function poll(id) {
+  try {
+    const res = await fetch('/api/jobs/' + id, {headers:headers()});
+    if (!res.ok) throw new Error((await res.json()).detail || res.statusText);
+    const j = await res.json();
+    $('bar').value = j.total ? Math.round(100 * j.progress / j.total) : 0;
+    $('status').textContent = `${j.status}: ${j.message}`;
+    if (j.status === 'done') {
+      $('download').href = '/api/jobs/' + id + '/result?token=' + encodeURIComponent($('token').value.trim());
+      $('resultCard').hidden = false;
+      $('start').disabled = false;
+      return;
+    }
+    if (j.status === 'error') { fail(j.error); return; }
+    setTimeout(() => poll(id), 1500);
+  } catch (e) { fail(e.message); }
+}
+</script>
+</body>
+</html>

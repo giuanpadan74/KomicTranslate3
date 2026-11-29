@@ -238,3 +238,35 @@ class ToolStateMixin:
         self.font_dropdown.setCurrentFont(QtGui.QFont(resolved_family))
         if self.font_dropdown.currentText() != resolved_family:
             self.font_dropdown.setCurrentText(resolved_family)
+
+    def update_font_dropdown(self):
+        """Show only the font families enabled in Settings -> Text rendering."""
+        settings_page = getattr(self, "settings_page", None)
+        if settings_page is None:
+            return
+
+        selected_fonts = settings_page.get_selected_fonts()
+        # An explicit "none" must not leave rendering with an empty font family.
+        if not selected_fonts:
+            return
+
+        current_font = self.font_dropdown.currentText()
+        self.font_dropdown.blockSignals(True)
+        try:
+            self.font_dropdown.clear()
+            for family in QtGui.QFontDatabase().families():
+                if family in selected_fonts:
+                    self.font_dropdown.addItem(family)
+        finally:
+            self.font_dropdown.blockSignals(False)
+
+        if self.font_dropdown.count() == 0:
+            # Stored families no longer installed: fall back to every font.
+            for family in QtGui.QFontDatabase().families():
+                self.font_dropdown.addItem(family)
+
+        index = self.font_dropdown.findText(current_font)
+        if index >= 0:
+            self.font_dropdown.setCurrentIndex(index)
+        elif self.font_dropdown.count() > 0:
+            self.font_dropdown.setCurrentIndex(0)

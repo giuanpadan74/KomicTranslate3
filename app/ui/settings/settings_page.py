@@ -26,6 +26,7 @@ logger = logging.getLogger(__name__)
 class SettingsPage(QtWidgets.QWidget):
     theme_changed = Signal(str)
     font_imported = Signal(str)
+    selected_fonts_changed = Signal()
     login_state_changed = Signal(bool)
     catalog_updated = Signal(dict)
 
@@ -101,6 +102,9 @@ class SettingsPage(QtWidgets.QWidget):
         self.ui.lang_combo.currentTextChanged.connect(self.on_language_changed)
         self.ui.translator_combo.currentTextChanged.connect(self._sync_extra_context_limit)
         self.ui.font_browser.sig_files_changed.connect(self.import_font)
+        self.ui.text_rendering_page.selected_fonts_changed.connect(
+            self._on_selected_fonts_changed
+        )
         self.ui.shortcuts_page.shortcut_changed.connect(self.on_shortcut_changed)
         self.ui.sign_in_button.clicked.connect(self.start_sign_in)
         self.ui.buy_credits_button.clicked.connect(self.open_pricing_page)
@@ -276,6 +280,10 @@ class SettingsPage(QtWidgets.QWidget):
                     loaded_families.append(font_family)
 
             if loaded_families:
+                # Show the new families in the "Available Fonts" list and
+                # enable them straight away, then refresh the font dropdown.
+                self.ui.text_rendering_page.refresh_fonts(loaded_families)
+                self.selected_fonts_changed.emit()
                 self.font_imported.emit(loaded_families[0])
 
     def select_color(self, outline = False):
@@ -336,6 +344,9 @@ class SettingsPage(QtWidgets.QWidget):
         else:
             settings.remove('credentials')  # Clear all credentials if save_keys is unchecked
         settings.endGroup()
+
+        # Available-fonts selection (Settings -> Text rendering)
+        self.save_font_settings()
 
     def load_settings(self):
         self._loading_settings = True
@@ -472,6 +483,13 @@ class SettingsPage(QtWidgets.QWidget):
             self.auth_client.check_session_async()
         # END Load user info 
 
+        # Load the enabled font families. A missing key means "first run":
+        # keep every font enabled; an empty list is an explicit "none".
+        settings.beginGroup('text_rendering')
+        stored_selected_fonts = settings.value('selected_fonts', None)
+        settings.endGroup()
+        self.set_selected_fonts(stored_selected_fonts)
+
         # Initialize current language tracker after loading
         self._current_language = self.ui.lang_combo.currentText()
 
@@ -587,6 +605,54 @@ class SettingsPage(QtWidgets.QWidget):
     
     def get_max_font_size(self):
         return int(self.ui.max_font_spinbox.value())
+
+    # ------------------------------------------------------------------
+    # Selected fonts (Settings -> Text rendering -> Available Fonts)
+    # ------------------------------------------------------------------
+    def get_selected_fonts(self) -> list[str]:
+        """Font families currently enabled in the settings page."""
+        return self.ui.text_rendering_page.get_selected_fonts()
+
+    def set_selected_fonts(self, selected_fonts):
+        """Apply the stored selection to the checkboxes.
+
+        ``None`` means the setting was never saved: enable every font.
+        An empty list means the user explicitly deselected everything.
+        """
+        checkboxes = self.ui.text_rendering_page.font_checkboxes
+        try:
+            for checkbox in checkboxes.values():
+                checkbox.blockSignals(True)
+            if selected_fonts is None:
+                for checkbox in checkboxes.values():
+                    checkbox.setChecked(True)
+            else:
+                wanted = set(selected_fonts or ())
+                for family, checkbox in checkboxes.items():
+                    checkbox.setChecked(family in wanted)
+        finally:
+            for checkbox in checkboxes.values():
+                checkbox.blockSignals(False)
+
+        if not self._loading_settings:
+            self.selected_fonts_changed.emit()
+
+    def _on_selected_fonts_changed(self):
+        if self._loading_settings:
+            return
+        self.save_font_settings()
+        # Keep the "Carattere" dropdown in the workspace in sync with the
+        # enabled families, no matter where the settings page lives.
+        owner = self.window()
+        update_dropdown = getattr(owner, "update_font_dropdown", None)
+        if callable(update_dropdown):
+            update_dropdown()
+
+    def save_font_settings(self):
+        settings = QSettings("ComicLabs", "ComicTranslate")
+        settings.beginGroup('text_rendering')
+        settings.setValue('selected_fonts', self.get_selected_fonts())
+        settings.endGroup()
 
     def add_font_family(self, font_input: str) -> QFont:
         # Check if font_input is a file path

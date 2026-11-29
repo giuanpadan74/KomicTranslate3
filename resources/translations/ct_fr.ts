@@ -2211,6 +2211,21 @@ Ouvrez ou créez un projet pour commencer.</translation>
         <source>Render Text in UpperCase</source>
         <translation>Afficher le texte en majuscules</translation>
     </message>
+    <message>
+        <location filename="../../app/ui/settings/text_rendering_page.py" line="67" />
+        <source>Available Fonts:</source>
+        <translation>Polices disponibles :</translation>
+    </message>
+    <message>
+        <location filename="../../app/ui/settings/text_rendering_page.py" line="80" />
+        <source>Select All</source>
+        <translation>Tout sélectionner</translation>
+    </message>
+    <message>
+        <location filename="../../app/ui/settings/text_rendering_page.py" line="81" />
+        <source>Deselect All</source>
+        <translation>Tout désélectionner</translation>
+    </message>
 </context>
 <context>
     <name>ToolsPage</name>

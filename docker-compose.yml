@@ -1,0 +1,33 @@
+services:
+  kt3:
+    build: .
+    restart: unless-stopped
+    environment:
+      QT_QPA_PLATFORM: "offscreen"
+      KT3_WEB_DATA: "/data/kt3"
+      KT3_WEB_TOKEN: "${KT3_WEB_TOKEN:-}"
+      KT3_TRANSLATOR: "${KT3_TRANSLATOR:-gemini}"
+      GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
+      OPENAI_API_KEY: "${OPENAI_API_KEY:-}"
+      ANTHROPIC_API_KEY: "${ANTHROPIC_API_KEY:-}"
+    volumes:
+      - kt3-data:/data/kt3
+      - ./models:/app/models
+
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - kt3
+
+volumes:
+  kt3-data:
+  caddy-data:
+  caddy-config:

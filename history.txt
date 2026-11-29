@@ -4,9 +4,8 @@ nasce l'esigenza di personalizzare il progetto per rendere le operazioni di OCR 
 
 (modifiche in ordine inverso)
 
-prossime implementazioni:
-- lo strumento disegna una casella di testo non ha la stessa funzionalità di Rileva, FIX IT
-- scelta sotto "Riconosci" Traduci ecc. min font max font ecc.   non so se rimetterli ...
+29 novembre 2026
+- gestione font
 
 28 novembre 2026
 - aggiunti strumenti Painting

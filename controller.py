@@ -152,6 +152,7 @@ class ComicTranslate(ComicTranslateUI):
 
         self.project_ctrl.load_main_page_settings()
         self.settings_page.load_settings()
+        self.update_font_dropdown()
         self.project_ctrl.initialize_autosave()
 
         # Populate the home screen with any previously-saved recent projects
@@ -170,6 +171,26 @@ class ComicTranslate(ComicTranslateUI):
             except Exception:
                 pass
         set_download_callback(_dl_cb)
+
+    # ------------------------------------------------------------------
+    # Deferred image-state save (used by patch appliers / undo commands)
+    # ------------------------------------------------------------------
+    def _schedule_save_current_image_state(self, delay_ms: int = 100) -> None:
+        """Debounce the save of the current page state."""
+        timer = getattr(self, "_image_state_save_timer", None)
+        if timer is None:
+            timer = QtCore.QTimer(self)
+            timer.setSingleShot(True)
+            timer.timeout.connect(self._execute_deferred_save)
+            self._image_state_save_timer = timer
+        timer.stop()
+        timer.start(int(delay_ms))
+
+    def _execute_deferred_save(self):
+        try:
+            self.image_ctrl.save_current_image_state()
+        except Exception:
+            pass
 
     def connect_ui_elements(self):
         # Browsers

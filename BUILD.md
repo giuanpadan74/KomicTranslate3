@@ -5,9 +5,9 @@ Come costruire i due distribuibili di KomicTranslate3, basata su
 
 | File | Piattaforma | Cosa contiene |
 |------|-------------|----------------|
-| `kt-2.8.9-win-setup.exe` | Windows | **Installer guidato**: scarica Python se manca, crea `venv`, installa `requirements.txt`, verifica l'ambiente. |
-| `kt-2.8.9-mac.dmg` | macOS **Apple Silicon (arm64)** | **App bundle** PyInstaller (`.app`) dentro un DMG, trascinabile in `/Applications`. |
-| `kt-2.8.9-mac-intel.dmg` | macOS **Intel (x86_64)** | Stesso bundle, costruito su runner Intel. |
+| `kt-3.0.1-win-setup.exe` | Windows | **Installer guidato**: scarica Python se manca, crea `venv`, installa `requirements.txt`, verifica l'ambiente. |
+| `kt-3.0.1-mac.dmg` | macOS **Apple Silicon (arm64)** | **App bundle** PyInstaller (`.app`) dentro un DMG, trascinabile in `/Applications`. |
+| `kt-3.0.1-mac-intel.dmg` | macOS **Intel (x86_64)** | Stesso bundle, costruito su runner Intel. |
 
 > Nota: il `.exe` Windows è un *setup* (come nell'originale KomicTranslate),
 > mentre il `.dmg` macOS è un'app autonoma (come nel repo upstream). Sono i
@@ -25,7 +25,7 @@ Entrambi usano **PyInstaller**, ma con strategie diverse per piattaforma:
    ├─ avvia.exe (launcher splash)     ├─ pyinstaller installer/ct-mac.spec
    ├─ backup.zip (sorgenti)           │     -> dist/Comic Translate.app
    └─ installer_exe.py + payload      └─ installer/builddmg.sh
-        -> kt-2.8.9-win-setup.exe           -> kt-2.8.9-mac.dmg
+        -> kt-3.0.1-win-setup.exe           -> kt-3.0.1-mac.dmg
 ```
 
 ---
@@ -93,8 +93,8 @@ Il job usa una **matrix a due runner**:
 
 | Runner | Architettura | DMG | Artefatto |
 |--------|--------------|-----|-----------|
-| `macos-latest` | arm64 (Apple Silicon) | `kt-2.8.9-mac.dmg` | `KomicTranslate3-macOS` |
-| `macos-15-intel` | x86_64 (Intel) | `kt-2.8.9-mac-intel.dmg` | `KomicTranslate3-macOS-Intel` |
+| `macos-latest` | arm64 (Apple Silicon) | `kt-3.0.1-mac.dmg` | `KomicTranslate3-macOS` |
+| `macos-15-intel` | x86_64 (Intel) | `kt-3.0.1-mac-intel.dmg` | `KomicTranslate3-macOS-Intel` |
 
 Per ciascun runner:
 1. Checkout + Python 3.12 + `pip install -r requirements.txt` + PyInstaller.
@@ -102,7 +102,7 @@ Per ciascun runner:
 3. Rigenera le icone da `KT3.webp` (`installer/make_icons.py`).
 4. `pyinstaller installer/ct-mac.spec` → `dist/Comic Translate.app`
    (con `MACOSX_DEPLOYMENT_TARGET=12.0`).
-5. `installer/builddmg.sh 2.8.9 [suffisso]` → `dist/kt-2.8.9-mac[-intel].dmg`.
+5. `installer/builddmg.sh 3.0.1 [suffisso]` → `dist/kt-3.0.1-mac[-intel].dmg`.
 6. Upload dell'artefatto corrispondente.
 
 > ⚠️ La versione minima **dichiarata** è macOS 12.0 (Monterey); il bundle non è
@@ -121,8 +121,8 @@ Per ciascun runner:
 python -m pip install -r requirements.txt pyinstaller
 python installer/make_icons.py
 pyinstaller installer/ct-mac.spec
-chmod +x installer/builddmg.sh && ./installer/builddmg.sh 2.8.9          # arm64
-chmod +x installer/builddmg.sh && ./installer/builddmg.sh 2.8.9 -intel  # Intel
+chmod +x installer/builddmg.sh && ./installer/builddmg.sh 3.0.1          # arm64
+chmod +x installer/builddmg.sh && ./installer/builddmg.sh 3.0.1 -intel  # Intel
 ```
 
 `builddmg.sh` usa `create-dmg` se disponibile, altrimenti ripiega su

@@ -2210,6 +2210,21 @@ Open or create a project to get started.</source>
         <source>Render Text in UpperCase</source>
         <translation>대문자로 텍스트 렌더링</translation>
     </message>
+    <message>
+        <location filename="../../app/ui/settings/text_rendering_page.py" line="67" />
+        <source>Available Fonts:</source>
+        <translation>사용 가능한 글꼴:</translation>
+    </message>
+    <message>
+        <location filename="../../app/ui/settings/text_rendering_page.py" line="80" />
+        <source>Select All</source>
+        <translation>모두 선택</translation>
+    </message>
+    <message>
+        <location filename="../../app/ui/settings/text_rendering_page.py" line="81" />
+        <source>Deselect All</source>
+        <translation>모두 선택 해제</translation>
+    </message>
 </context>
 <context>
     <name>ToolsPage</name>

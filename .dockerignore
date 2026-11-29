@@ -1,0 +1,14 @@
+.git
+.gitignore
+venv/
+.venv/
+env/
+__pycache__/
+*.py[cod]
+dist/
+build_exe/
+Backups/
+avvia.exe
+*.spec
+*.log
+.DS_Store

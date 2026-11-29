@@ -2211,6 +2211,21 @@ Open or create a project to get started.</source>
         <source>Render Text in UpperCase</source>
         <translation>Отображать текст прописными буквами</translation>
     </message>
+    <message>
+        <location filename="../../app/ui/settings/text_rendering_page.py" line="67" />
+        <source>Available Fonts:</source>
+        <translation>Доступные шрифты:</translation>
+    </message>
+    <message>
+        <location filename="../../app/ui/settings/text_rendering_page.py" line="80" />
+        <source>Select All</source>
+        <translation>Выбрать все</translation>
+    </message>
+    <message>
+        <location filename="../../app/ui/settings/text_rendering_page.py" line="81" />
+        <source>Deselect All</source>
+        <translation>Снять выделение со всех</translation>
+    </message>
 </context>
 <context>
     <name>ToolsPage</name>

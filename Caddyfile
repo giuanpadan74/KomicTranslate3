@@ -1,0 +1,5 @@
+# Replace with your domain pointed at the Hetzner server.
+# Caddy obtains and renews a Let's Encrypt certificate automatically.
+kt3.example.com {
+    reverse_proxy kt3:8000
+}

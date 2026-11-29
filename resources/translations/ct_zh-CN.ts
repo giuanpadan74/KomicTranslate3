@@ -2210,6 +2210,21 @@ Open or create a project to get started.</source>
         <source>Render Text in UpperCase</source>
         <translation>文本渲染为大写</translation>
     </message>
+    <message>
+        <location filename="../../app/ui/settings/text_rendering_page.py" line="67" />
+        <source>Available Fonts:</source>
+        <translation>可用字体：</translation>
+    </message>
+    <message>
+        <location filename="../../app/ui/settings/text_rendering_page.py" line="80" />
+        <source>Select All</source>
+        <translation>全选</translation>
+    </message>
+    <message>
+        <location filename="../../app/ui/settings/text_rendering_page.py" line="81" />
+        <source>Deselect All</source>
+        <translation>取消全选</translation>
+    </message>
 </context>
 <context>
     <name>ToolsPage</name>

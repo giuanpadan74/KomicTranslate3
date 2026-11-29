@@ -10,7 +10,11 @@ from .llm.claude import ClaudeTranslation
 from .llm.gemini import GeminiTranslation
 from .llm.deepseek import DeepseekTranslation
 from .llm.custom import CustomTranslation
-from .gemini_browser import GeminiBrowserTranslation
+try:  # pywebview is unavailable on headless servers; keep API engines usable.
+    from .gemini_browser import GeminiBrowserTranslation
+except ImportError:  # pragma: no cover - exercised only on headless installs
+    GeminiBrowserTranslation = None
+
 from .user import UserTranslator
 from app.account.auth.token_storage import get_token
 
@@ -41,7 +45,7 @@ class TranslationFactory:
     # altrimenti catturata dal substring match di LLM_ENGINE_IDENTIFIERS.
     BROWSER_ENGINES = {
         "Gemini browser": GeminiBrowserTranslation,
-    }
+    } if GeminiBrowserTranslation is not None else {}
     
     DEFAULT_LLM_ENGINE = GPTTranslation
     

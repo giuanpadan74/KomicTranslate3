@@ -2210,6 +2210,21 @@ Open or create a project to get started.</source>
         <source>Render Text in UpperCase</source>
         <translation>テキストを大文字でレンダリングする</translation>
     </message>
+    <message>
+        <location filename="../../app/ui/settings/text_rendering_page.py" line="67" />
+        <source>Available Fonts:</source>
+        <translation>利用可能なフォント:</translation>
+    </message>
+    <message>
+        <location filename="../../app/ui/settings/text_rendering_page.py" line="80" />
+        <source>Select All</source>
+        <translation>すべて選択</translation>
+    </message>
+    <message>
+        <location filename="../../app/ui/settings/text_rendering_page.py" line="81" />
+        <source>Deselect All</source>
+        <translation>すべて選択解除</translation>
+    </message>
 </context>
 <context>
     <name>ToolsPage</name>
