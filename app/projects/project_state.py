@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import imkit as imk
 
+from modules.metadata import comic_info as ci
 from modules.utils.archives import close_pdf_cache
 from .parsers import ProjectEncoder, ProjectDecoder, ensure_string_keys
 from .project_state_v2 import (
@@ -182,6 +183,14 @@ def load_state_from_proj_file(comic_translate: ComicTranslate, file_name: str):
     comic_translate.webtoon_mode = state.get('webtoon_mode', False)
     comic_translate.image_viewer.webtoon_view_state = state.get('webtoon_view_state', {})
     comic_translate.comic_info = dict(state.get('comic_info') or {})
+    saved_xml = state.get('comic_info_xml')
+    if isinstance(saved_xml, str) and saved_xml.strip():
+        try:
+            parsed = ci.from_xml(saved_xml)
+            if ci.has_content(parsed):
+                comic_translate.comic_info = parsed
+        except Exception:
+            pass
 
     original_image_files = state.get('original_image_files', [])
     comic_translate.image_files = [

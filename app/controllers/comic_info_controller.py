@@ -25,6 +25,11 @@ def _project_directory(controller) -> str | None:
     return None
 
 
+def _project_path(controller) -> str | None:
+    """Percorso del .ctpr attivo (None quando si lavora su immagini sparse)."""
+    return getattr(controller, "project_file", None) or None
+
+
 def _archive_source_directory(controller, image_path: str) -> str | None:
     """Se l'immagine proviene da un archivio, restituisce la cartella dell'archivio.
 
@@ -120,6 +125,55 @@ def _write_sidecar(directory: str, info: dict) -> str:
     return written
 
 
+def _sidecar_search_directories(controller) -> list[str]:
+    """Cartelle in cui cercare un ComicInfo.xml da importare nel progetto."""
+    directories: list[str] = []
+    candidates = [
+        _last_image_directory(controller),
+        _project_directory(controller),
+    ]
+    project = _project_path(controller)
+    if project:
+        candidates.append(os.path.dirname(os.path.abspath(project)))
+    for directory in candidates:
+        if directory and os.path.isdir(directory) and directory not in directories:
+            directories.append(directory)
+    return directories
+
+
+def auto_import_comic_info_for_project(controller, save: bool = True) -> bool:
+    """Importa un sidecar esistente dentro il .ctpr quando la scheda e' vuota.
+
+    Viene chiamata dopo il caricamento di un progetto: se l'utente ha creato
+    un `ComicInfo.xml` (anche minuscolo) accanto alle immagini o al .ctpr, la
+    scheda entra subito a far parte dello stato del progetto.
+    """
+    if getattr(controller, "comic_info", None):
+        return False
+    project = _project_path(controller)
+    if not project:
+        return False
+    for directory in _sidecar_search_directories(controller):
+        info = _read_sidecar(directory)
+        if not info:
+            continue
+        controller.comic_info = info
+        persisted = False
+        if save:
+            try:
+                from app.projects.project_state_v2 import write_comic_info_to_project
+                persisted = bool(write_comic_info_to_project(project, info))
+            except Exception as e:
+                logger.warning(f"[ComicInfo] import nel progetto non riuscito: {e}")
+        if not persisted:
+            mark_dirty = getattr(controller, "mark_project_dirty", None)
+            if callable(mark_dirty):
+                mark_dirty()
+        logger.info(f"[ComicInfo] scheda importata da {directory}")
+        return True
+    return False
+
+
 _PAGE_LIKE = re.compile(
     r"^(page|pag|img|image|scan|p|cap|ch|chapter)[\s_\-]*\d+.*$", re.I)
 _NUMERIC_LIKE = re.compile(r"^\d+([\s_\-].*)?$")
@@ -199,10 +253,20 @@ def _base_info(controller) -> dict:
 
 
 def open_comic_info_dialog(controller) -> dict | None:
+    # In modalita' .ctpr un sidecar creato mentre il progetto e' aperto viene
+    # importato subito, anche se non e' stato ancora ricaricato.
+    if _project_path(controller):
+        auto_import_comic_info_for_project(controller)
+
     # Cartella dell'ultima immagine caricata: e' li' che il ComicInfo.xml
     # viene letto e (su OK) creato se mancante.
     directory = _last_image_directory(controller)
     existing = _read_sidecar(directory)
+    if not existing:
+        for candidate in _sidecar_search_directories(controller):
+            existing = _read_sidecar(candidate)
+            if existing:
+                break
     # la memoria progetto vince sul sidecar se piu' recente/non vuota
     mem = getattr(controller, "comic_info", None)
     base = _base_info(controller)
@@ -215,45 +279,71 @@ def open_comic_info_dialog(controller) -> dict | None:
         return None
     result = dlg.result()
     controller.comic_info = result
-    # La scheda fa parte dello stato del progetto (manifest .ctpr).
     mark_dirty = getattr(controller, "mark_project_dirty", None)
-    if callable(mark_dirty):
-        mark_dirty()
 
-    # 1. su OK chiede sempre dove salvare: il dialogo parte dalla cartella
-    #    dell'ultima immagine caricata (o dalla home se non c'e').
-    start_dir = (directory if directory and os.path.isdir(directory)
-                 else os.path.expanduser("~"))
-    directory = QtWidgets.QFileDialog.getExistingDirectory(
-        controller,
-        "Dove salvare ComicInfo.xml",
-        start_dir,
-    ) or None
-    if directory:
-        # Su OK il file viene creato se non esiste, aggiornato se esiste.
-        already_there = _existing_sidecar_path(directory) is not None
+    project = _project_path(controller)
+    if project:
+        # In modalita' .ctpr la scheda va DENTRO il progetto: nessuna domanda
+        # su dove salvare il sidecar.
+        persisted = False
         try:
-            written = _write_sidecar(directory, result)
+            from app.projects.project_state_v2 import write_comic_info_to_project
+            persisted = bool(write_comic_info_to_project(project, result))
         except Exception as e:
-            logger.warning(f"[ComicInfo] sidecar non scritto: {e}")
-            QtWidgets.QMessageBox.warning(
-                controller, "ComicInfo.xml",
-                f"Non riesco a scrivere in:\n{directory}\n{e}")
-        else:
-            if not os.path.isfile(written):
-                logger.warning(f"[ComicInfo] sidecar non trovato dopo la scrittura: {written}")
+            logger.warning(f"[ComicInfo] scrittura nel progetto non riuscita: {e}")
+        if not persisted:
+            # Progetto non ancora scritto su disco (o ziplegacy): salva subito
+            # con il normale flusso, che converte/aggiorna il .ctpr.
+            try:
+                project_ctrl = getattr(controller, "project_ctrl", None)
+                save_now = getattr(project_ctrl, "thread_save_project", None)
+                if callable(save_now):
+                    save_now()
+                    persisted = True
+            except Exception as e:
+                logger.warning(f"[ComicInfo] salvataggio progetto non riuscito: {e}")
+        if not persisted and callable(mark_dirty):
+            mark_dirty()
+        message = (
+            f"Scheda salvata nel progetto:\n{project}" if persisted else
+            f"Scheda tenuta in memoria, verra' salvata con il progetto:\n{project}"
+        )
+        QtWidgets.QMessageBox.information(controller, "ComicInfo.xml", message)
+    else:
+        if callable(mark_dirty):
+            mark_dirty()
+        # Nessun progetto: si chiede la cartella in cui scrivere il sidecar.
+        start_dir = (directory if directory and os.path.isdir(directory)
+                     else os.path.expanduser("~"))
+        target_dir = QtWidgets.QFileDialog.getExistingDirectory(
+            controller,
+            "Dove salvare ComicInfo.xml",
+            start_dir,
+        ) or None
+        if target_dir:
+            already_there = _existing_sidecar_path(target_dir) is not None
+            try:
+                written = _write_sidecar(target_dir, result)
+            except Exception as e:
+                logger.warning(f"[ComicInfo] sidecar non scritto: {e}")
                 QtWidgets.QMessageBox.warning(
                     controller, "ComicInfo.xml",
-                    f"Non riesco a scrivere in:\n{directory}")
-            elif not already_there:
-                logger.info(f"[ComicInfo] creato: {written}")
+                    f"Non riesco a scrivere in:\n{target_dir}\n{e}")
+            else:
+                if not os.path.isfile(written):
+                    logger.warning(f"[ComicInfo] sidecar non trovato dopo la scrittura: {written}")
+                    QtWidgets.QMessageBox.warning(
+                        controller, "ComicInfo.xml",
+                        f"Non riesco a scrivere in:\n{target_dir}")
+                elif not already_there:
+                    logger.info(f"[ComicInfo] creato: {written}")
+                QtWidgets.QMessageBox.information(
+                    controller, "ComicInfo.xml",
+                    f"Salvato in:\n{written}")
+        else:
             QtWidgets.QMessageBox.information(
                 controller, "ComicInfo.xml",
-                f"Salvato in:\n{written}")
-    else:
-        QtWidgets.QMessageBox.information(
-            controller, "ComicInfo.xml",
-            "Salvataggio annullato: scheda tenuta solo in memoria.")
+                "Salvataggio annullato: scheda tenuta solo in memoria.")
 
     # 2. ricorda ultimi valori
     try:
@@ -268,6 +358,20 @@ def open_comic_info_dialog(controller) -> dict | None:
 
 
 def get_comic_info_xml(controller) -> str | None:
+    # In modalita' .ctpr l'XML imbedduto e' la fonte autoritativa per l'export.
+    project = _project_path(controller)
+    if project:
+        try:
+            from app.projects.project_state_v2 import load_comic_info_xml_from_project
+            stored = load_comic_info_xml_from_project(project)
+        except Exception:
+            stored = None
+        if stored:
+            info = getattr(controller, "comic_info", None)
+            # Se la memoria e' piu' recente (modifiche non ancora salvate),
+            # rigenera l'XML invece di riusare quello vecchio del progetto.
+            if not info or ci.from_xml(stored) == ci.normalize(info):
+                return stored
     info = getattr(controller, "comic_info", None)
     if not info:
         directory = _last_image_directory(controller)

@@ -199,12 +199,14 @@ class InteractionManager:
             remaining = self.viewer.get_selected_rectangles()
             self.viewer.selected_rect = remaining[-1] if remaining else None
 
-    def deselect_all(self):
+    def deselect_all(self, include_svg=True):
         for rect in self.viewer.rectangles:
             self.deselect_rect(rect)
         for txt_item in self.viewer.text_items:
             txt_item.handleDeselection()
         self.viewer.selected_rect = None
+        if include_svg:
+            self.viewer.deselect_svg_items()
         self.viewer.setCursor(QtGui.QCursor(QtCore.Qt.CursorShape.PointingHandCursor))
         
     def clear_rectangles(self, page_switch=False):

@@ -57,17 +57,17 @@ jobs:
       - name: Build setup exe
         run: |
           python -m PyInstaller --noconfirm --clean --onefile `
-            --name kt-3.0.2-win-setup --icon resources/icons/icon.ico `
+            --name kt-3.0.4-win-setup --icon resources/icons/icon.ico `
             --add-data "payload.zip;." `
             --add-data "installer/logo.png;." installer/installer_exe.py
 
       - name: Self-test
-        run: dist\kt-3.0.2-win-setup.exe --self-test
+        run: dist\kt-3.0.4-win-setup.exe --self-test
 
       - name: Upload EXE artifact
         uses: actions/upload-artifact@v6
         with:
           name: KomicTranslate3-Windows
-          path: dist/kt-3.0.2-win-setup.exe
+          path: dist/kt-3.0.4-win-setup.exe
           if-no-files-found: error
           retention-days: 30

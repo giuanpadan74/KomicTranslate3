@@ -1,10 +1,11 @@
 import math
 from PySide6.QtWidgets import QGraphicsRectItem
 from PySide6.QtCore import Signal, QObject, QRectF, Qt, QPointF
-from PySide6.QtGui import QColor, QBrush, QCursor, QPen, QFont
+from PySide6.QtGui import QColor, QBrush, QCursor
 from PySide6 import QtCore
 from dataclasses import dataclass
 from ..dayu_widgets.menu import MMenu
+from .marker_badge import draw_marker_badge
 
 @dataclass
 class RectState:
@@ -71,27 +72,9 @@ class MoveableRectItem(QGraphicsRectItem):
 
     def paint(self, painter, option, widget=None):
         super().paint(painter, option, widget)
-        if not self._marker_visible or self.marker_number is None:
-            return
-
-        rect = self.rect()
-        # Badge grande (3x) e esterno sul lato sinistro: non copre il testo.
-        diameter = min(108.0, max(36.0, min(rect.width(), rect.height()) * 0.42))
-        cx = rect.left() - diameter / 2 - 2
-        cy = rect.top() + diameter / 2
-
-        painter.save()
-        # Il badge resta dritto anche se la casella e' ruotata.
-        painter.translate(cx, cy)
-        painter.rotate(-self.rotation())
-        circle = QRectF(-diameter / 2, -diameter / 2, diameter, diameter)
-        painter.setBrush(QBrush(QColor(255, 0, 0)))
-        painter.setPen(QPen(Qt.white, 1))
-        painter.drawEllipse(circle)
-        painter.setFont(QFont("Arial", max(6, int(diameter / 2.2)), QFont.Bold))
-        painter.setPen(QPen(Qt.white))
-        painter.drawText(circle, Qt.AlignCenter, str(self.marker_number))
-        painter.restore()
+        if self._marker_visible and self.marker_number is not None:
+            # Badge grande ed esterno sul lato sinistro: non copre il testo.
+            draw_marker_badge(painter, self.rect(), self.rotation(), self.marker_number)
 
     def focusOutEvent(self, event):
         self.setCursor(QCursor(Qt.CursorShape.PointingHandCursor))

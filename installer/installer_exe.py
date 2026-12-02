@@ -4,7 +4,7 @@
 Stesso file, due usi:
   * come script:  python installer/installer_exe.py [--zip FILE] [--dest DIR]
   * compilato con PyInstaller (--onefile + payload.zip embedded):
-    diventa kt-3.0.2-win-setup.exe, il file di distribuzione.
+    diventa kt-3.0.4-win-setup.exe, il file di distribuzione.
 
 Il payload (backup .zip) viene cercato in questo ordine:
   1. argomento --zip
@@ -23,7 +23,7 @@ import urllib.request
 import zipfile
 
 APP = "KomicTranslate3"
-APP_VERSION = "3.0.2"
+APP_VERSION = "3.0.4"
 PYTHON_MIN = (3, 11)
 PYTHON_WANTED = "3.12.10"
 PYTHON_URL = ("https://www.python.org/ftp/python/3.12.10/"

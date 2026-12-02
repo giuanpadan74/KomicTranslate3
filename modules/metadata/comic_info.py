@@ -39,6 +39,13 @@ def normalize(info: dict | None) -> dict:
     return out
 
 
+def has_content(info: dict | None) -> bool:
+    """Vero se la scheda contiene dati dell'albo, non solo i default tecnici."""
+    data = normalize(info)
+    return any(data.get(k) for k in FIELDS
+               if k not in ("LanguageISO", "Manga", "Translator"))
+
+
 def to_xml(info: dict) -> str:
     data = normalize(info)
     root = ET.Element("ComicInfo")

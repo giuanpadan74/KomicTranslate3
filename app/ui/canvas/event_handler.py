@@ -1,3 +1,4 @@
+import math
 import os
 
 from PySide6 import QtWidgets, QtCore, QtGui
@@ -8,6 +9,7 @@ from PySide6.QtWidgets import QGraphicsPixmapItem, QGraphicsPathItem
 from .text_item import TextBlockItem, TextBlockState
 from .rectangle import MoveableRectItem, RectState
 from .svg_item import SvgItem
+from .svg_selection_overlay import SVG_RESIZE_HANDLES
 
 
 class EventHandler:
@@ -18,6 +20,7 @@ class EventHandler:
         self.dragged_item = None
         self.last_scene_pos = None
         self._svg_interaction = None
+        self._svg_hover_active = False
     
     # Main Event Handlers
 
@@ -30,14 +33,44 @@ class EventHandler:
         if self.viewer.webtoon_mode:
             self.viewer.webtoon_manager.update_page_on_click(scene_pos)
 
-        # Con i tool di painting (pennello, gomma, penna, secchiello) il click
-        # non deve essere inoltrato alle caselle di testo: altrimenti i text
-        # item rubano gli eventi e il tratto si interrompe (come nella v2).
+        # Secchiello: ha priorità assoluta su qualsiasi item sopra la foto.
+        if self.viewer.current_tool == 'bucket':
+            self.viewer.apply_bucket_fill(scene_pos)
+            return True
+
+        # Riempimento baloon: clic dentro un baloon per campionare il colore
+        # e sovrapporre una forma con i bordi rilevati.
+        if self.viewer.current_tool == 'baloon_fill':
+            self.viewer.apply_baloon_fill(scene_pos)
+            return True
+
+        # Con i tool di painting (pennello, gomma, penna, secchiello, baloon)
+        # il click non deve essere inoltrato alle caselle di testo: altrimenti
+        # i text item rubano gli eventi e il tratto si interrompe (come nella v2).
         painting_tool_active = self.viewer.current_tool in (
-            'brush', 'eraser', 'pen', 'bucket', 'svg'
+            'brush', 'eraser', 'pen', 'bucket', 'baloon_fill', 'svg'
         )
 
+        # Se si clicca su una casella di testo con altro tool di pittura attivo,
+        # disattiva il tool di pittura e passa alla selezione del testo.
+        if isinstance(clicked_item, TextBlockItem) and painting_tool_active:
+            self.viewer.window().set_tool(None)
+            painting_tool_active = False
+
+        # Le maniglie SVG sono disegnate dall'overlay: vanno controllate prima
+        # di itemAt/deselezione, altrimenti i click fuori dal boundingRect
+        # dell'item (o sopra il testo) non arrivano mai alla forma.
+        if (event.button() == Qt.LeftButton
+                and self.viewer.current_tool in (None, 'svg')):
+            svg_item, svg_handle = self.viewer.svg_overlay.handle_at(event.position())
+            if svg_item is not None:
+                self._press_svg_item(svg_item, svg_handle, scene_pos, ctrl_pressed)
+                event.accept()
+                return True
+
         if not painting_tool_active and isinstance(clicked_item, (TextBlockItem, MoveableRectItem)):
+            # Selezionare testo/rettangolo rende inattiva la selezione SVG.
+            self.viewer.deselect_svg_items()
             if isinstance(clicked_item, TextBlockItem):
                 if ctrl_pressed and not clicked_item.editing_mode:
                     if clicked_item.selected:
@@ -111,24 +144,28 @@ class EventHandler:
                 return
 
             # Secchiello: un click applica il flood fill, non c'e' drag.
-            if self.viewer.current_tool == 'bucket' and self._is_on_image(scene_pos):
+            if self.viewer.current_tool == 'bucket':
                 self.viewer.apply_bucket_fill(scene_pos)
                 return True
 
-            # Canvas/SVG: click su una forma = seleziona/sposta/ridimensiona;
-            # click sul vuoto = apre il file dialog e inserisce una nuova forma.
-            if (self.viewer.current_tool == 'svg'
-                    or (self.viewer.current_tool is None
-                        and isinstance(clicked_item, SvgItem))):
-                self._press_handle_svg(clicked_item, scene_pos, ctrl_pressed)
-                return True
+            # Canvas/SVG: click sul corpo di una forma = seleziona/sposta;
+            # click sul vuoto con il tool SVG = apre il file dialog.
+            if self.viewer.current_tool in (None, 'svg'):
+                if isinstance(clicked_item, SvgItem):
+                    self._press_svg_item(
+                        clicked_item, None, scene_pos, ctrl_pressed
+                    )
+                    return True
+                if self.viewer.current_tool == 'svg':
+                    self._insert_svg_dialog(scene_pos)
+                    return True
 
         if event.button() == Qt.MiddleButton:
             self._press_handle_pan(event)
             return
 
         if self.viewer.current_tool in ['brush', 'eraser', 'pen'] and self.viewer.hasPhoto():
-            if self._is_on_image(scene_pos):
+            if event.button() == Qt.LeftButton and self._is_on_image(scene_pos):
                 self.viewer.drawing_manager.start_stroke(scene_pos)
 
         # Only pass to QGraphicsView for panning or tool-specific interactions, not our items
@@ -140,7 +177,7 @@ class EventHandler:
         scene_pos = self.viewer.mapToScene(event.position().toPoint())
 
         if self._svg_interaction is not None:
-            self._move_handle_svg(scene_pos)
+            self._move_handle_svg(event)
             self.last_scene_pos = scene_pos
             return
 
@@ -153,6 +190,11 @@ class EventHandler:
         if self._move_handle_item_interaction(scene_pos): 
             return
 
+        # Cursori sulle maniglie/corpo delle forme SVG.
+        if self._update_svg_hover(event.position(), scene_pos):
+            self.last_scene_pos = scene_pos
+            return
+
         # Let QGraphicsView handle its default behaviors (like ScrollHandDrag)
         QtWidgets.QGraphicsView.mouseMoveEvent(self.viewer, event)
 
@@ -161,7 +203,7 @@ class EventHandler:
             return
         
         if self.viewer.current_tool in ['brush', 'eraser', 'pen'] and self.viewer.drawing_manager.current_path:
-            if self._is_on_image(scene_pos):
+            if event.buttons() & Qt.LeftButton and self._is_on_image(scene_pos):
                 self.viewer.drawing_manager.continue_stroke(scene_pos)
         
         if self.viewer.current_tool == 'box':
@@ -195,7 +237,10 @@ class EventHandler:
                         sel_item.last_selection = current_selection
                     except Exception:
                         pass
-                return 
+                return
+
+            if self.viewer.current_tool in ['brush', 'eraser', 'pen']:
+                self.viewer.drawing_manager.end_stroke()
 
         # Let QGraphicsView handle its release events (e.g., for ScrollHandDrag)
         QtWidgets.QGraphicsView.mouseReleaseEvent(self.viewer, event)
@@ -204,9 +249,6 @@ class EventHandler:
             self._release_handle_pan()
             return
         
-        if self.viewer.current_tool in ['brush', 'eraser', 'pen']:
-            self.viewer.drawing_manager.end_stroke()
-            
         if self.viewer.current_tool == 'box':
             self._release_handle_box_creation()
 
@@ -266,36 +308,82 @@ class EventHandler:
     def _is_on_image(self, scene_pos: QPointF) -> bool:
         if self.viewer.webtoon_mode:
             return any(item.contains(item.mapFromScene(scene_pos)) for item in self.viewer.webtoon_manager.image_items.values())
-        return self.viewer.photo.contains(scene_pos)
+        photo = self.viewer.photo
+        if photo is None:
+            return False
+        # mapFromScene converte le coordinate di scena in coordinate locali
+        # del photo item, altrimenti contains() confronta coordinate
+        # eterogenee e fallisce (soprattutto con zoom/pan attivi).
+        local_pos = photo.mapFromScene(scene_pos)
+        return photo.boundingRect().contains(local_pos)
 
     # --- Canvas / SVG ------------------------------------------------------
-    def _press_handle_svg(self, clicked_item, scene_pos: QPointF, ctrl_pressed: bool):
-        """Gestisce il tool Canvas: seleziona/sposta una forma o ne inserisce una."""
-        if isinstance(clicked_item, SvgItem):
-            if not ctrl_pressed:
-                for item in list(self.viewer.svg_items):
-                    try:
-                        item.setSelected(False)
-                    except RuntimeError:
-                        pass
-            clicked_item.setSelected(True)
-            handle = clicked_item.handle_at(scene_pos)
-            self._svg_interaction = {
-                'item': clicked_item,
-                'mode': 'resize' if handle == 'br' else 'move',
-                'start_scene': QtCore.QPointF(scene_pos),
-                'old_state': clicked_item.transform_state(),
-            }
-            cursor = (Qt.CursorShape.SizeFDiagCursor if handle
-                      else Qt.CursorShape.ClosedHandCursor)
-            self.viewer.viewport().setCursor(cursor)
-            return
-
-        for item in list(self.viewer.svg_items):
-            try:
+    def _press_svg_item(self, item, handle, scene_pos: QPointF, ctrl_pressed: bool):
+        """Seleziona una forma e prepara move/resize/rotate."""
+        if ctrl_pressed and handle is None:
+            if item.isSelected():
+                # Ctrl+click sul corpo di una forma gia' selezionata: la toglie
+                # dalla selezione senza iniziare un drag.
                 item.setSelected(False)
-            except RuntimeError:
-                pass
+                self.viewer.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+                self.viewer.viewport().update()
+                return
+            # Ctrl: mantieni le altre forme, ma non mescolare testo/SVG.
+            self.viewer.interaction_manager.deselect_all(include_svg=False)
+            item.setSelected(True)
+        else:
+            # Un click su una maniglia o senza Ctrl seleziona una sola forma.
+            self.viewer.interaction_manager.deselect_all()
+            item.setSelected(True)
+
+        mode = 'move'
+        if handle == 'rotation':
+            mode = 'rotate'
+        elif handle in SVG_RESIZE_HANDLES:
+            mode = 'resize'
+
+        old_state = item.transform_state()
+        anchor_scene = None
+        if mode == 'resize':
+            anchor_scene = item.mapToScene(
+                self._svg_anchor_for_size(
+                    item.size().width(), item.size().height(), handle
+                )
+            )
+
+        center_scene = None
+        start_angle = None
+        if mode == 'rotate':
+            center_scene = item.mapToScene(item.boundingRect().center())
+            start_angle = math.degrees(math.atan2(
+                scene_pos.y() - center_scene.y(),
+                scene_pos.x() - center_scene.x(),
+            ))
+
+        self._svg_interaction = {
+            'item': item,
+            'mode': mode,
+            'handle': handle,
+            'start_scene': QPointF(scene_pos),
+            'start_state': old_state,
+            'anchor_scene': anchor_scene,
+            'center_scene': center_scene,
+            'start_angle': start_angle,
+            'aspect': old_state['size'][0] / max(1.0, old_state['size'][1]),
+            'moved': False,
+        }
+
+        if mode == 'move':
+            cursor = Qt.CursorShape.ClosedHandCursor
+        elif mode == 'resize':
+            cursor = self.viewer.svg_overlay.cursor_for(item, handle)
+        else:
+            cursor = self.viewer.svg_overlay.cursor_for(item, 'rotation')
+        self.viewer.viewport().setCursor(cursor)
+        self.viewer.viewport().update()
+
+    def _insert_svg_dialog(self, scene_pos: QPointF):
+        """Chiede un file SVG e lo inserisce nella posizione cliccata."""
         if not self._is_on_image(scene_pos):
             return
 
@@ -328,6 +416,7 @@ class EventHandler:
                              max_h / max(1.0, size.height()))
                 item.set_size(size.width() * factor, size.height() * factor)
 
+        self.viewer.interaction_manager.deselect_all()
         item.setPos(scene_pos)
         self.viewer.add_svg_item(item)
         item.setSelected(True)
@@ -340,35 +429,172 @@ class EventHandler:
         if main_window is not None and hasattr(main_window, 'set_tool'):
             main_window.set_tool(None)
 
-    def _move_handle_svg(self, scene_pos: QPointF):
+    @staticmethod
+    def _svg_anchor_for_size(width, height, handle):
+        """Punto locale dell'ancora opposta all'handle trascinato."""
+        points = {
+            'top_left': QPointF(width, height),
+            'top': QPointF(width / 2.0, height),
+            'top_right': QPointF(0, height),
+            'right': QPointF(0, height / 2.0),
+            'bottom_right': QPointF(0, 0),
+            'bottom': QPointF(width / 2.0, 0),
+            'bottom_left': QPointF(width, 0),
+            'left': QPointF(width, height / 2.0),
+        }
+        return points.get(handle, QPointF(0, 0))
+
+    def _view_scale(self):
+        transform = self.viewer.transform()
+        return max(0.01, math.hypot(transform.m11(), transform.m12()))
+
+    def _update_svg_hover(self, view_pos, scene_pos):
+        """Aggiorna il cursore sopra maniglie o corpo di una forma SVG."""
+        if self.viewer.current_tool not in (None, 'svg'):
+            return False
+
+        item, handle = self.viewer.svg_overlay.handle_at(view_pos)
+        if item is not None:
+            self.viewer.viewport().setCursor(
+                self.viewer.svg_overlay.cursor_for(item, handle)
+            )
+            self._svg_hover_active = True
+            return True
+
+        hovered = self._resolve_top_level_item(
+            self.viewer.itemAt(view_pos.toPoint())
+        )
+        if isinstance(hovered, SvgItem):
+            self.viewer.viewport().setCursor(Qt.CursorShape.SizeAllCursor)
+            self._svg_hover_active = True
+            return True
+
+        if self._svg_hover_active:
+            self.viewer.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+            self._svg_hover_active = False
+        return False
+
+    def _move_handle_svg(self, event: QtGui.QMouseEvent):
         data = self._svg_interaction
+        if not data:
+            return
+
         item = data['item']
+        try:
+            if item.scene() is not self.viewer._scene:
+                return
+        except RuntimeError:
+            return
+
+        scene_pos = self.viewer.mapToScene(event.position().toPoint())
         delta = scene_pos - data['start_scene']
+
+        # Soglia in pixel schermo: evita micro-spostamenti al primo click.
+        if not data['moved']:
+            if math.hypot(delta.x(), delta.y()) * self._view_scale() < 3.0:
+                return
+            data['moved'] = True
+
         if data['mode'] == 'move':
-            x, y = data['old_state']['position']
-            item.setPos(QtCore.QPointF(x + delta.x(), y + delta.y()))
-        else:
-            w, h = data['old_state']['size']
-            item.set_size(max(1.0, w + delta.x()), max(1.0, h + delta.y()))
+            x, y = data['start_state']['position']
+            item.setPos(QPointF(x + delta.x(), y + delta.y()))
+        elif data['mode'] == 'resize':
+            self._resize_svg_item(item, data, scene_pos)
+        elif data['mode'] == 'rotate':
+            self._rotate_svg_item(item, data, scene_pos, event.modifiers())
+
+        # La cornice e le maniglie sono disegnate in drawForeground e possono
+        # sporgere dal boundingRect dell'item: un repaint del solo item
+        # lascerebbe scie durante il trascinamento.
+        self.viewer.viewport().update()
+
+    def _resize_svg_item(self, item, data, scene_pos):
+        start = data['start_state']
+        w0, h0 = start['size']
+        rotation = start.get('rotation', 0.0)
+        handle = data['handle']
+
+        delta = scene_pos - data['start_scene']
+        angle = math.radians(-rotation)
+        lx = delta.x() * math.cos(angle) - delta.y() * math.sin(angle)
+        ly = delta.x() * math.sin(angle) + delta.y() * math.cos(angle)
+
+        min_size = 8.0
+        nw, nh = w0, h0
+        if handle in ('left', 'top_left', 'bottom_left'):
+            nw = w0 - lx
+        elif handle in ('right', 'top_right', 'bottom_right'):
+            nw = w0 + lx
+        if handle in ('top', 'top_left', 'top_right'):
+            nh = h0 - ly
+        elif handle in ('bottom', 'bottom_left', 'bottom_right'):
+            nh = h0 + ly
+
+        nw = max(min_size, nw)
+        nh = max(min_size, nh)
+
+        if handle in ('top_left', 'top_right', 'bottom_right', 'bottom_left'):
+            # Angoli: proporzioni bloccate, come nella v2.
+            scale = max(
+                abs(nw / max(1e-6, w0)),
+                abs(nh / max(1e-6, h0)),
+                min_size / max(1e-6, w0),
+                min_size / max(1e-6, h0),
+            )
+            nw = w0 * scale
+            nh = h0 * scale
+
+        item.set_size(nw, nh)
+
+        # Riallinea l'ancora opposta: vale anche per forme ruotate, perche'
+        # setPos() e' una traslazione nello spazio del parent.
+        anchor_scene = data['anchor_scene']
+        if anchor_scene is not None:
+            new_anchor = self._svg_anchor_for_size(nw, nh, handle)
+            mapped_anchor = item.mapToScene(new_anchor)
+            item.setPos(item.pos() + (anchor_scene - mapped_anchor))
+
+    def _rotate_svg_item(self, item, data, scene_pos, modifiers):
+        center = data['center_scene']
+        if center is None:
+            return
+        angle = math.degrees(math.atan2(
+            scene_pos.y() - center.y(),
+            scene_pos.x() - center.x(),
+        ))
+        delta = angle - data['start_angle']
+        while delta > 180.0:
+            delta -= 360.0
+        while delta < -180.0:
+            delta += 360.0
+
+        rotation = data['start_state'].get('rotation', 0.0) + delta
+        if modifiers & Qt.KeyboardModifier.ShiftModifier:
+            rotation = round(rotation / 15.0) * 15.0
+        item.set_rotation(rotation)
 
     def _release_handle_svg(self):
         data = self._svg_interaction
         self._svg_interaction = None
+        self._svg_hover_active = False
         self.viewer.viewport().setCursor(Qt.CursorShape.ArrowCursor)
+        if not data:
+            return
         try:
             item = data['item']
             if item.scene() is not self.viewer._scene:
                 return
             new_state = item.transform_state()
-            if new_state != data['old_state']:
+            if data['moved'] and new_state != data['start_state']:
                 from app.ui.commands.svg import SvgTransformCommand
                 self.viewer.command_emitted.emit(
                     SvgTransformCommand(
-                        self.viewer, item, data['old_state'], new_state
+                        self.viewer, item, data['start_state'], new_state
                     )
                 )
         except (RuntimeError, AttributeError):
             pass
+        self.viewer.viewport().update()
     
     def _press_handle_drag(self, event: QtGui.QMouseEvent, scene_pos: QPointF) -> bool:
         """Checks if a drag should be initiated on a custom item."""
@@ -450,6 +676,12 @@ class EventHandler:
         return False
 
     def _press_handle_deselection(self, clicked_item, ctrl_pressed: bool = False):
+        # Un click su testo/rettangolo/pennello o sul vuoto toglie la
+        # selezione alle forme SVG; un click su una forma la gestisce invece
+        # _press_svg_item().
+        if not isinstance(clicked_item, SvgItem):
+            self.viewer.deselect_svg_items()
+
         if clicked_item is None or isinstance(clicked_item, QGraphicsPixmapItem):
             self.viewer.clear_text_edits.emit()
             self.viewer.deselect_all()

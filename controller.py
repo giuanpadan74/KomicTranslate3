@@ -258,6 +258,8 @@ class ComicTranslate(ComicTranslateUI):
         self.save_svg_button.clicked.connect(self.svg_ctrl._on_save_svg_clicked)
         self.svg_delete_button.clicked.connect(self.svg_ctrl._on_delete_shape_clicked)
         self.image_viewer._scene.selectionChanged.connect(self.svg_ctrl.sync_shape_controls)
+        # All'avvio nessuna forma e' selezionata: W/H partono disabilitati.
+        self.svg_ctrl.sync_shape_controls()
 
         self.draw_blklist_blks.clicked.connect(self.restore_text_blocks)
         self.select_all_boxes_button.clicked.connect(self.text_ctrl.select_all_text_items)
@@ -817,14 +819,20 @@ class ComicTranslate(ComicTranslateUI):
                 return
 
         # Snapshot dello stato sul thread UI, poi salvataggio in background.
+        # I brush_strokes vivono al livello superiore di image_states (non dentro
+        # viewer_state), quindi vanno passati esplicitamente al renderer, altrimenti
+        # spariscono da "Salva tutto", ZIP/CBZ e PDF.
         # NON usare deepcopy: image_states contiene oggetti Qt non copiabili
-        # (QPainterPath nei brush_strokes). Al renderer servono solo i
-        # viewer_state, come nel percorso di export gia' esistente.
+        # (QPainterPath nei brush_strokes). Una copia superficiale della lista
+        # basta perché i tratti non vengono modificati durante il salvataggio.
         self.image_ctrl.save_current_image_state()
         states = {}
         for path in self.image_files:
             state = self.image_states.get(path) or {}
-            states[path] = {"viewer_state": dict(state.get("viewer_state") or {})}
+            states[path] = {
+                "viewer_state": dict(state.get("viewer_state") or {}),
+                "brush_strokes": list(state.get("brush_strokes") or []),
+            }
         self.loading.setVisible(True)
         self.run_threaded(
             lambda: self.image_ctrl.save_all_images(output_dir, True, states),
@@ -1266,74 +1274,121 @@ class ComicTranslate(ComicTranslateUI):
                     self._download_message = None
                 # Do not change the main window loading spinner here; it's managed by the running task lifecycle
 
-    def keyPressEvent(self, event):
+    ARROW_KEYS = (
+        QtCore.Qt.Key_Left,
+        QtCore.Qt.Key_Right,
+        QtCore.Qt.Key_Up,
+        QtCore.Qt.Key_Down,
+    )
+
+    def handle_arrow_key(self, event):
+        """Gestisce le frecce per la casella selezionata.
+
+        Ritorna True se l'evento e' stato consumato.  Viene chiamato sia da
+        ``keyPressEvent`` della finestra sia dall'ImageViewer, che altrimenti
+        consumerebbe le frecce senza propagarle alla finestra principale.
+        """
         key = event.key()
-        arrows = (
-            QtCore.Qt.Key_Left,
-            QtCore.Qt.Key_Right,
-            QtCore.Qt.Key_Up,
-            QtCore.Qt.Key_Down,
-        )
-        if key in arrows:
-            # Se l'utente sta scrivendo in un campo, le frecce servono al
-            # cursore di testo e non devono spostare la casella.
-            focus = QtWidgets.QApplication.focusWidget()
-            if isinstance(focus, (QtWidgets.QLineEdit, QtWidgets.QPlainTextEdit,
-                                  QtWidgets.QTextEdit, QtWidgets.QAbstractSpinBox,
-                                  QtWidgets.QKeySequenceEdit)):
-                super().keyPressEvent(event)
-                return
+        if key not in self.ARROW_KEYS:
+            return False
 
+        # Se l'utente sta scrivendo in un campo, le frecce servono al
+        # cursore di testo e non devono spostare la casella.
+        focus = QtWidgets.QApplication.focusWidget()
+        if isinstance(focus, (QtWidgets.QLineEdit, QtWidgets.QPlainTextEdit,
+                              QtWidgets.QTextEdit, QtWidgets.QAbstractSpinBox,
+                              QtWidgets.QKeySequenceEdit)):
+            return False
+
+        try:
             blk_item, rect_item = self.image_viewer.sel_rot_item()
-            item = blk_item if blk_item is not None else rect_item
-            if item is not None:
-                if getattr(item, 'editing_mode', False):
-                    # Durante la modifica del testo le frecce muovono il cursore.
+        except RuntimeError:
+            blk_item = rect_item = None
+        item = blk_item if blk_item is not None else rect_item
+
+        if item is not None:
+            if getattr(item, 'editing_mode', False):
+                # Durante la modifica del testo le frecce muovono il cursore.
+                return False
+            try:
+                if item.scene() is not self.image_viewer._scene:
                     item = None
-                else:
-                    try:
-                        if item.scene() is not self.image_viewer._scene:
-                            item = None
-                    except RuntimeError:
-                        item = None
+            except RuntimeError:
+                item = None
 
-            if item is not None:
-                step = 1 if event.modifiers() & QtCore.Qt.ShiftModifier else 5
-                delta = {
-                    QtCore.Qt.Key_Left: (-step, 0),
-                    QtCore.Qt.Key_Right: (step, 0),
-                    QtCore.Qt.Key_Up: (0, -step),
-                    QtCore.Qt.Key_Down: (0, step),
-                }[key]
-                pos = item.pos()
-                old_pos = (pos.x(), pos.y())
-                new_pos = (old_pos[0] + delta[0], old_pos[1] + delta[1])
-                item.setPos(QtCore.QPointF(*new_pos))
-
-                from app.ui.commands.text_centering import TextItemsPositionCommand
-                command = TextItemsPositionCommand(
-                    [{'item': item, 'old': old_pos, 'new': new_pos}],
-                    controller=self,
-                )
-                self.push_command(command)
-                if self.ensure_active_undo_stack() is None:
-                    # Nessuna pila (es. test senza pagina): applica comunque
-                    # il salvataggio dello stato.
-                    command.redo()
-                event.accept()
-                return
+        if item is None:
+            # Nessuna casella di testo/rettangolo: prova con una forma SVG.
+            svg_items = self.image_viewer.get_selected_svg_items()
+            if len(svg_items) == 1:
+                svg_item = svg_items[0]
+                try:
+                    valid = svg_item.scene() is self.image_viewer._scene
+                except RuntimeError:
+                    valid = False
+                if valid:
+                    step = 1 if event.modifiers() & QtCore.Qt.ShiftModifier else 5
+                    delta = {
+                        QtCore.Qt.Key_Left: (-step, 0),
+                        QtCore.Qt.Key_Right: (step, 0),
+                        QtCore.Qt.Key_Up: (0, -step),
+                        QtCore.Qt.Key_Down: (0, step),
+                    }[key]
+                    old_state = svg_item.transform_state()
+                    pos = svg_item.pos()
+                    svg_item.setPos(QtCore.QPointF(
+                        pos.x() + delta[0], pos.y() + delta[1]
+                    ))
+                    from app.ui.commands.svg import SvgTransformCommand
+                    command = SvgTransformCommand(
+                        self.image_viewer, svg_item,
+                        old_state, svg_item.transform_state(),
+                    )
+                    self.push_command(command)
+                    if self.ensure_active_undo_stack() is None:
+                        command.redo()
+                    event.accept()
+                    return True
 
             # Nessuna casella selezionata: le frecce sinistra/destra
             # continuano a navigare tra le pagine (comportamento storico).
             if key == QtCore.Qt.Key_Left:
                 self.image_ctrl.navigate_images(-1)
                 event.accept()
-                return
+                return True
             if key == QtCore.Qt.Key_Right:
                 self.image_ctrl.navigate_images(1)
                 event.accept()
-                return
+                return True
+            return False
 
+        step = 1 if event.modifiers() & QtCore.Qt.ShiftModifier else 5
+        delta = {
+            QtCore.Qt.Key_Left: (-step, 0),
+            QtCore.Qt.Key_Right: (step, 0),
+            QtCore.Qt.Key_Up: (0, -step),
+            QtCore.Qt.Key_Down: (0, step),
+        }[key]
+        pos = item.pos()
+        old_pos = (pos.x(), pos.y())
+        new_pos = (old_pos[0] + delta[0], old_pos[1] + delta[1])
+        item.setPos(QtCore.QPointF(*new_pos))
+
+        from app.ui.commands.text_centering import TextItemsPositionCommand
+        command = TextItemsPositionCommand(
+            [{'item': item, 'old': old_pos, 'new': new_pos}],
+            controller=self,
+        )
+        self.push_command(command)
+        if self.ensure_active_undo_stack() is None:
+            # Nessuna pila (es. test senza pagina): applica comunque
+            # il salvataggio dello stato.
+            command.redo()
+        event.accept()
+        return True
+
+    def keyPressEvent(self, event):
+        if self.handle_arrow_key(event):
+            return
         super().keyPressEvent(event)
 
     def closeEvent(self, event):

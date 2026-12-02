@@ -28,7 +28,7 @@ class ImageSaveRenderer:
         bytes_per_line = channel * width
         return QtGui.QImage(rgb_img.data, width, height, bytes_per_line, QtGui.QImage.Format.Format_RGB888)
 
-    def add_state_to_image(self, state, page_idx=None, main_page=None):
+    def add_state_to_image(self, state, page_idx=None, main_page=None, brush_strokes=None):
         # Add spanning text items if we have the context to do so
         if page_idx is not None and main_page is not None:
             self.add_spanning_text_items(state, page_idx, main_page)
@@ -65,6 +65,12 @@ class ImageSaveRenderer:
             text_item.selection_outlines = text_props.selection_outlines.copy()
             text_item.update()
 
+            # Garantisci trasparenza dello sfondo del testo: nessun riempimento bianco
+            # dietro i glifi, così l'immagine sottostante resta visibile.
+            doc = text_item.document()
+            doc.setDocumentMargin(0)
+            text_item.setFlag(QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemClipsToShape, False)
+
             self.scene.addItem(text_item)
 
         # Forme SVG della sezione Canvas: vanno nel PNG esportato.
@@ -72,6 +78,54 @@ class ImageSaveRenderer:
             try:
                 self.scene.addItem(SvgItem.from_state(data))
             except Exception:
+                continue
+
+        # Tratti del pennello / penna: vanno nell'immagine esportata o salvata,
+        # altrimenti spariscono da "Salva tutto", ZIP/CBZ e PDF.
+        self.add_brush_strokes_to_scene(brush_strokes or [])
+
+    def add_brush_strokes_to_scene(self, brush_strokes):
+        """Aggiunge i tratti del pennello (e della penna) alla scena di rendering.
+
+        Coerente con ``drawing_manager.load_brush_strokes``: il fill (brush)
+        viene applicato solo ai tratti di segmentazione generati
+        (``#80ff0000``); i tratti disegnati a mano restano tratti contornati.
+        I tratti vengono disegnati sopra la foto (zValue 0.8) così compaiono
+        nell'immagine esportata/salvata.
+        """
+        if not brush_strokes:
+            return
+        for stroke in brush_strokes:
+            path = stroke.get('path')
+            if path is None or not hasattr(path, 'isEmpty') or path.isEmpty():
+                continue
+            try:
+                if stroke.get('baloon_fill', False):
+                    # Forma del riempimento baloon: riempimento pieno, niente contorno.
+                    brush_color = QtGui.QColor(stroke.get('brush', '#ffffffff'))
+                    item = self.scene.addPath(
+                        path,
+                        QtGui.QPen(QtCore.Qt.PenStyle.NoPen),
+                        QtGui.QBrush(brush_color),
+                    )
+                    item.setZValue(stroke.get('z', 0.9))
+                    continue
+
+                pen = QtGui.QPen()
+                pen.setColor(QtGui.QColor(stroke.get('pen', '#000000ff')))
+                pen.setWidth(stroke.get('width', 1))
+                pen.setStyle(QtCore.Qt.SolidLine)
+                pen.setCapStyle(QtCore.Qt.RoundCap)
+                pen.setJoinStyle(QtCore.Qt.RoundJoin)
+
+                brush_color = QtGui.QColor(stroke.get('brush', '#00000000'))
+                if brush_color == QtGui.QColor("#80ff0000"):
+                    item = self.scene.addPath(path, pen, QtGui.QBrush(brush_color))
+                else:
+                    item = self.scene.addPath(path, pen)
+                item.setZValue(stroke.get('z', 0.8))
+            except Exception:
+                # Un tratto malformato non deve bloccare l'esportazione.
                 continue
 
     def add_spanning_text_items(self, viewer_state, page_idx, main_page):

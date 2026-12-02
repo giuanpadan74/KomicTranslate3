@@ -1,6 +1,6 @@
 # 🛠️ KomicTranslate3 — Fork Feature Guide (English)
 
-> 🍴 **KomicTranslate3** is a community fork of [ogkalu2/comic-translate](https://github.com/ogkalu2/comic-translate), based on upstream **v2.8.9** (commit `8977b91`). Distributables carry version **3.0.2**.
+> 🍴 **KomicTranslate3** is a community fork of [ogkalu2/comic-translate](https://github.com/ogkalu2/comic-translate), based on upstream **v2.8.9** (commit `8977b91`). Distributables carry version **3.0.4**.
 >
 > 🎯 **Goal:** make the OCR → translation → rendering pipeline faster, cheaper and easier to correct — including a browser-driven route that needs **no API key**.
 >
@@ -164,7 +164,7 @@ A checkable tool: click anywhere on the page to drop a free text box ("testo qui
 
 * 🃏 **Scheda fumetto** (`Ctrl+I`) — a form for Series, Volume, Title, Writer, Penciller, CoverArtist, Publisher, Year, PageCount, Genre, LanguageISO, Summary, Manga, Translator.
 * 🔎 **Title search** with MangaDex / ComicsBox / Bedetheque checkboxes, progress bar, candidate list, a diff view against existing metadata and merge/suggest buttons.
-* 💾 Reads/writes the `ComicInfo.xml` sidecar next to the archive (with case-insensitive reuse), guesses `Series`/`Writer` from folder names, infers page count and language from the current project, and embeds the XML in exported archives.
+* 💾 Reads/writes the `ComicInfo.xml` sidecar next to the archive (with case-insensitive reuse), guesses `Series`/`Writer` from folder names, infers page count and language from the current project, and embeds the XML in exported archives. In `.ctpr` projects the XML is stored **inside the project** (no external folder prompt), and an existing sidecar is imported automatically on load.
 * The data is persisted in the project manifest and survives legacy project migration.
 
 ---
@@ -201,7 +201,7 @@ All new actions respect text-edit focus and require an active workspace.
 ## 📦 8. Builds, installers & CI
 
 * 🪟 **Windows** — `crea_setup.bat` builds `dist/KomicTranslate3_<date>.exe`: a guided installer (KT3 splash) that downloads Python if missing, creates the venv, installs `requirements.txt`, verifies imports and creates `avvia.exe`. `avvia.bat` is a lightweight source launcher.
-* 🍎 **macOS** — `.github/workflows/build-macos-dmg.yml` (also on `v*` tags) builds **two** DMGs via a matrix: `kt-3.0.2-mac.dmg` (Apple Silicon, `macos-latest`) and `kt-3.0.2-mac-intel.dmg` (Intel, `macos-15-intel`), using `installer/ct-mac.spec` + `builddmg.sh` (`create-dmg` or native `hdiutil`). Bundle id `com.komictranslate.kt3`, deployment target macOS 12+; unsigned, so use right-click → Open on first launch.
+* 🍎 **macOS** — `.github/workflows/build-macos-dmg.yml` (also on `v*` tags) builds **two** DMGs via a matrix: `kt-3.0.4-mac.dmg` (Apple Silicon, `macos-latest`) and `kt-3.0.4-mac-intel.dmg` (Intel, `macos-15-intel`), using `installer/ct-mac.spec` + `builddmg.sh` (`create-dmg` or native `hdiutil`). Bundle id `com.komictranslate.kt3`, deployment target macOS 12+; unsigned, so use right-click → Open on first launch.
 * ☁️ **CI** — new `.github/workflows/build-windows.yml` produces the same installer in the cloud; artifacts `KomicTranslate3-Windows` / `KomicTranslate3-macOS`.
 * 🎨 **Branding** — new KT3 shield (`KT3.webp`) generates all `.ico`, `.icns` and splash images via `installer/make_icons.py`.
 * 📖 **BUILD.md** (Italian) documents the full release procedure. Build artifacts (`dist/`, `Backups/`, `avvia.exe`, dated `.spec`) are git-ignored.

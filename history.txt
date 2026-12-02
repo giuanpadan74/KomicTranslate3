@@ -4,10 +4,35 @@ nasce l'esigenza di personalizzare il progetto per rendere le operazioni di OCR 
 
 (modifiche in ordine inverso)
 
-ATTENZIONE!
-La modalità .ctpr non registra pennello, FIX IT  -> RISOLTO in 3.0.2
+2 dicembre 2026  (v3.0.4)
+- Canva/SVG: cornice di selezione con 8 maniglie, resize con ancora opposta
+  (angoli proporzionali, lati indipendenti) e rotazione con snap a 15°
+  tenendo premuto Shift
+- larghezza/altezza nella sidebar aggiornate in tempo reale durante il resize
+- rotazione salvata nello stato e nei progetti .ctpr, esportata anche in SVG,
+  PNG e PDF
+- selezione esclusiva tra forme SVG, caselle di testo e rettangoli; frecce
+  per spostare la forma selezionata (con Shift passo fine)
+- test: aggiunto tests/test_svg_interaction.py
+- versione aggiornata a 3.0.4 in tutti i file di build/docs/workflows
 
-30 novembre 2026  (v3.0.2)
+1 dicembre 2026
+- pennello fix in salva .cbz .zip e .pdf
+- aggiunto fast clean in inpainting solo in modalità manuale (no batch)
+- ridimensionamento barre laterali ora memorizzato
+- caselle di testo disegnate con sfondo trasparente
+- Undo sul penna e secchiello
+- disarmare penna e/o secchiello quando una casella è selezionata
+- nuovo strumento riempi baloon
+
+30 novembre 2026
+- comicsinfo.xml anche in .ctpr: la scheda viene salvata DENTRO il progetto
+  (XML imbedduto nel manifest .ctpr) senza chiedere una cartella esterna;
+  in carico un sidecar esistente (anche minuscolo) viene importato
+  automaticamente nel progetto
+- spostamento caselle con tasti direzionali (anche shift + frecce)
+
+29 novembre 2026  (v3.0.3)
 - FIX: il pennello (tratti vettoriali) ora viene memorizzato correttamente
   nei progetti .ctpr. Causa: i tratti ricaricati avevano zValue 0 e finivano
   sotto l'immagine di sfondo; ora lo zValue viene salvato e ripristinato (0.8).
@@ -19,10 +44,9 @@ La modalità .ctpr non registra pennello, FIX IT  -> RISOLTO in 3.0.2
 - FIX: controllo aggiornamenti all'avvio disattivato (resta il pulsante
   manuale "Check Update" nelle impostazioni).
 - versione aggiornata a 3.0.2 in tutti i file di build/docs/workflows.
-
-29 novembre 2026
 - gestione font
 - in modalità manuale si può fare: Rileva -> Traduci -> Renderizza
+- La modalità .ctpr non registra pennello, FIX IT  -> RISOLTO in 3.0.2
 
 28 novembre 2026
 - aggiunti strumenti Painting

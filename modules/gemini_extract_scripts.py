@@ -32,7 +32,23 @@ def get_js_extract(expected_count: int, keyed_mode: bool = False) -> str:
                     // legittimamente restituire "" per un blocco illeggibile.
                     if (expectedCount > 0) {{
                         for (let i = 1; i <= expectedCount; i++) {{
-                            if (!keys.includes(`block_${{i}}`)) return false;
+                            const key = `block_${{i}}`;
+                            if (!keys.includes(key)) return false;
+                            // Ultimo blocco in streaming: la chiave c'e' ma il
+                            // valore oggetto puo' essere troncato (manca
+                            // "transl" e la graffa). Non e' ancora completo.
+                            const value = parsed[key];
+                            let dual = null;
+                            if (typeof value === 'string' && value.trim().startsWith('{{')) {{
+                                try {{ dual = JSON.parse(value); }}
+                                catch (error) {{ return false; }}
+                            }} else if (value && typeof value === 'object') {{
+                                dual = value;
+                            }}
+                            if (dual && !(('transl' in dual) || ('translation' in dual)
+                                          || ('it' in dual) || ('text' in dual))) {{
+                                return false;
+                            }}
                         }}
                         return true;
                     }}

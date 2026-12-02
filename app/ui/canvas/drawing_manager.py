@@ -31,6 +31,7 @@ class DrawingManager:
         self.pen_size = 5
         self.pen_scaled_size = 5
         self.bucket_fill_tolerance = 32
+        self.baloon_fill_tolerance = 32
 
         self.brush_cursor = self.create_inpaint_cursor('brush', self.brush_size)
         self.eraser_cursor = self.create_inpaint_cursor('eraser', self.eraser_size)
@@ -252,28 +253,40 @@ class DrawingManager:
                     'pen': item.pen().color().name(QColor.HexArgb),
                     'brush': item.brush().color().name(QColor.HexArgb),
                     'width': item.pen().width(),
-                    'z': item.zValue()
+                    'z': item.zValue(),
+                    # Forme del riempimento baloon: vanno ricaricate con
+                    # riempimento e senza contorno (pen NoPen).
+                    'baloon_fill': bool(getattr(item, '_baloon_fill', False)),
                 })
         return strokes
 
     def load_brush_strokes(self, strokes: List[Dict]):
         self.clear_brush_strokes(page_switch=True)
         for stroke in reversed(strokes):
-            pen = QPen()
-            pen.setColor(QColor(stroke['pen']))
-            pen.setWidth(stroke['width'])
-            pen.setStyle(Qt.SolidLine)
-            pen.setCapStyle(Qt.RoundCap)
-            pen.setJoinStyle(Qt.RoundJoin)
-            brush = QBrush(QColor(stroke['brush']))
-            if brush.color() == QColor("#80ff0000"):
+            is_baloon_fill = bool(stroke.get('baloon_fill', False))
+            if is_baloon_fill:
+                pen = QPen(Qt.PenStyle.NoPen)
+                pen.setWidth(0)
+                brush = QBrush(QColor(stroke['brush']))
                 item = self._scene.addPath(stroke['path'], pen, brush)
             else:
-                item = self._scene.addPath(stroke['path'], pen)
+                pen = QPen()
+                pen.setColor(QColor(stroke['pen']))
+                pen.setWidth(stroke['width'])
+                pen.setStyle(Qt.SolidLine)
+                pen.setCapStyle(Qt.RoundCap)
+                pen.setJoinStyle(Qt.RoundJoin)
+                brush = QBrush(QColor(stroke['brush']))
+                if brush.color() == QColor("#80ff0000"):
+                    item = self._scene.addPath(stroke['path'], pen, brush)
+                else:
+                    item = self._scene.addPath(stroke['path'], pen)
             # I tratti appena disegnati hanno zValue 0.8 (vedi start_stroke):
             # senza questo, quelli ricaricati finiscono sotto la foto (zValue 0)
             # e non si vedono, pur essendo correttamente nel modello.
             item.setZValue(stroke.get('z', 0.8))
+            if is_baloon_fill:
+                item._baloon_fill = True
         self._scene.update()
 
     def clear_brush_strokes(self, page_switch=False):
@@ -348,6 +361,91 @@ class DrawingManager:
         from app.ui.commands.bucket import BucketFillCommand
         command = BucketFillCommand(self.viewer, old_pixmap, new_pixmap)
         self.viewer.command_emitted.emit(command)
+
+    # --- Riempimento baloon (alternativa al secchiello) -------------------
+    def baloon_fill_at(self, scene_pos: QPointF):
+        """Clic dentro un baloon: identifica i bordi del baloon e sovrappone
+        una forma con il colore selezionato in "Colore Penna/Secchiello".
+
+        È un'operazione non distruttiva: crea un QGraphicsPathItem sovrapposto
+        al pixmap anziché riscrivere i pixel dell'immagine.
+        """
+        if not self.viewer.hasPhoto():
+            return
+        # La modalità webtoon ha uno stato immagine dedicato: per ora il
+        # riempimento baloon lavora solo sul photo singolo.
+        if getattr(self.viewer, "webtoon_mode", False):
+            return
+        photo = self.viewer.photo
+        if photo is None:
+            return
+        pixmap = photo.pixmap()
+        if pixmap is None or pixmap.isNull():
+            return
+
+        local_pos = photo.mapFromScene(scene_pos)
+        x, y = int(local_pos.x()), int(local_pos.y())
+        width, height = pixmap.width(), pixmap.height()
+        if not (0 <= x < width and 0 <= y < height):
+            return
+
+        try:
+            import cv2
+        except ImportError:
+            return
+
+        qimage = pixmap.toImage().convertToFormat(QImage.Format.Format_RGB888)
+        ptr = qimage.bits()
+        arr = np.array(ptr).reshape((height, qimage.bytesPerLine()))
+        arr = arr[:, :width * 3].reshape((height, width, 3)).copy()
+        arr = cv2.cvtColor(arr, cv2.COLOR_RGB2BGR)
+
+        # 1) Colore di riempimento: quello scelto in "Colore Penna/Secchiello"
+        fill_color = QColor(self.painting_color)
+
+        # 2) Flood fill limitato ai colori simili: resta dentro i bordi del baloon
+        tol = max(0, int(getattr(self, "baloon_fill_tolerance",
+                                 self.bucket_fill_tolerance)))
+        seed_mask = np.zeros((height + 2, width + 2), np.uint8)
+        tmp = arr.copy()
+        cv2.floodFill(tmp, seed_mask, (x, y), (0, 0, 0),
+                      (tol, tol, tol), (tol, tol, tol), cv2.FLOODFILL_FIXED_RANGE)
+        region = (seed_mask[1:-1, 1:-1] * 255).astype(np.uint8)
+
+        # 3) Chiude micro-buchi (tratto di testo, antialiasing)
+        region = cv2.morphologyEx(region, cv2.MORPH_CLOSE,
+                                  cv2.getStructuringElement(cv2.MORPH_RECT, (3, 3)))
+
+        # 4) Contorno esterno dell'area
+        contours, _ = cv2.findContours(region.copy(), cv2.RETR_EXTERNAL,
+                                       cv2.CHAIN_APPROX_SIMPLE)
+        if not contours:
+            return
+        cnt = max(contours, key=cv2.contourArea)
+        pts = cnt.squeeze(1)
+        if pts.ndim != 2 or pts.shape[0] < 3:
+            return
+
+        # 5) Forma sovrapposta con il colore campionato
+        path = QPainterPath()
+        path.setFillRule(Qt.FillRule.WindingFill)
+        x0, y0 = [int(v) for v in pts[0]]
+        path.moveTo(x0, y0)
+        for px, py in pts[1:]:
+            path.lineTo(int(px), int(py))
+        path.closeSubpath()
+
+        item = QtWidgets.QGraphicsPathItem(path)
+        item.setPen(QPen(Qt.PenStyle.NoPen))
+        item.setBrush(QBrush(fill_color))
+        item.setZValue(0.9)
+        item._baloon_fill = True
+
+        self._scene.addItem(item)
+        self._scene.update()
+
+        from app.ui.commands.baloon_fill import BaloonFillCommand
+        self.viewer.command_emitted.emit(BaloonFillCommand(self.viewer, item, added=True))
 
     def _sync_image_data(self, pixmap):
         """Mantiene ``controller.image_data`` allineato al pixmap mostrato."""

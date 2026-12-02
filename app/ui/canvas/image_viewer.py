@@ -14,6 +14,8 @@ from .webtoons.webtoon_manager import LazyWebtoonManager
 from .interaction_manager import InteractionManager
 from .event_handler import EventHandler
 from .svg_item import SvgItem
+from .svg_selection_overlay import SvgSelectionOverlay
+from app.controllers.text_centering import find_block_for_item
 
 
 class ImageViewer(QGraphicsView):
@@ -77,6 +79,8 @@ class ImageViewer(QGraphicsView):
         self.text_items: list[TextBlockItem] = []
         self.svg_items: list[SvgItem] = []
         self.selected_rect: MoveableRectItem = None
+        self.svg_overlay = SvgSelectionOverlay(self)
+        self._scene.selectionChanged.connect(self.viewport().update)
 
         # View toggles (porting dalla v2)
         self.text_boxes_hidden = False
@@ -239,6 +243,9 @@ class ImageViewer(QGraphicsView):
         elif tool == 'bucket':
             self.setDragMode(QGraphicsView.NoDrag)
             self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
+        elif tool == 'baloon_fill':
+            self.setDragMode(QGraphicsView.NoDrag)
+            self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
         elif tool == 'svg':
             self.setDragMode(QGraphicsView.NoDrag)
             self.setCursor(QtCore.Qt.CursorShape.CrossCursor)
@@ -296,8 +303,48 @@ class ImageViewer(QGraphicsView):
         self.drawing_manager.bucket_fill_tolerance = int(value)
 
     def apply_bucket_fill(self, scene_pos):
-        """Esegue il flood fill del secchiello nella posizione indicata."""
-        self.drawing_manager.flood_fill_at(scene_pos)
+        """Esegue il flood fill del secchiello nella posizione indicata.
+
+        Tutti gli item sopra il photo (caselle di testo, rettangoli, forme SVG,
+        tratti del pennello, ecc.) vengono nascosti temporaneamente così il
+        flood fill raggiunge il pixmap della foto anche dove c'è sovrapposizione.
+        Al termine vengono ripristinati. Le caselle di testo hanno sfondo
+        trasparente, quindi il colore applicato resta visibile attraverso di esse.
+        """
+        photo = self.photo
+        if photo is None:
+            return
+
+        overlay_items = [
+            item for item in self._scene.items()
+            if item is not photo
+        ]
+        for item in overlay_items:
+            try:
+                item.setVisible(False)
+            except RuntimeError:
+                pass
+
+        try:
+            self.drawing_manager.flood_fill_at(scene_pos)
+        finally:
+            for item in overlay_items:
+                try:
+                    item.setVisible(True)
+                except RuntimeError:
+                    pass
+
+    def apply_baloon_fill(self, scene_pos):
+        """Esegue il riempimento baloon nella posizione indicata.
+
+        Campiona il colore del punto cliccato, identifica l'area racchiusa
+        dai bordi e sovrappone una forma di quel colore (non distrugge il
+        pixmap della foto).
+        """
+        photo = self.photo
+        if photo is None:
+            return
+        self.drawing_manager.baloon_fill_at(scene_pos)
 
     # --- Canvas / SVG ------------------------------------------------------
     def add_svg_item(self, item):
@@ -305,6 +352,7 @@ class ImageViewer(QGraphicsView):
         self._scene.addItem(item)
         if item not in self.svg_items:
             self.svg_items.append(item)
+        self.viewport().update()
         return item
 
     def remove_svg_item(self, item):
@@ -315,6 +363,7 @@ class ImageViewer(QGraphicsView):
             pass
         if item in self.svg_items:
             self.svg_items.remove(item)
+        self.viewport().update()
 
     def get_selected_svg_items(self):
         result = []
@@ -326,6 +375,17 @@ class ImageViewer(QGraphicsView):
                 continue
         return result
 
+    def deselect_svg_items(self, except_item=None):
+        """Deseleziona tutte le forme SVG, salvo quella indicata."""
+        for item in list(self.svg_items):
+            if item is except_item:
+                continue
+            try:
+                if item.isSelected():
+                    item.setSelected(False)
+            except RuntimeError:
+                continue
+
     def clear_svg_items(self):
         for item in list(self.svg_items):
             try:
@@ -334,6 +394,7 @@ class ImageViewer(QGraphicsView):
             except RuntimeError:
                 pass
         self.svg_items.clear()
+        self.viewport().update()
 
     # Event Handler Methods (Delegated to EventHandler)
     def mousePressEvent(self, event):
@@ -350,6 +411,23 @@ class ImageViewer(QGraphicsView):
 
     def viewportEvent(self, event):
         return self.event_handler.handle_viewport_event(event)
+
+    def drawForeground(self, painter, rect):
+        super().drawForeground(painter, rect)
+        overlay = getattr(self, 'svg_overlay', None)
+        if overlay is not None:
+            overlay.paint(painter)
+
+    def keyPressEvent(self, event):
+        # QGraphicsView consuma le frecce senza propagarle alla finestra
+        # principale: le inoltriamo al gestore comune per spostare la casella
+        # selezionata anche quando il canvas ha il focus.
+        if event.key() in (QtCore.Qt.Key_Left, QtCore.Qt.Key_Right,
+                           QtCore.Qt.Key_Up, QtCore.Qt.Key_Down):
+            handler = getattr(self.window(), 'handle_arrow_key', None)
+            if callable(handler) and handler(event):
+                return
+        super().keyPressEvent(event)
 
     def set_br_er_size(self, size, scaled_size):
         if self.current_tool == 'brush':
@@ -526,16 +604,96 @@ class ImageViewer(QGraphicsView):
             self.set_detected_boxes_highlight(True)
         return rect_item
 
-    def set_detected_boxes_highlight(self, enabled: bool):
-        """Mostra/nasconde i marcatori rotondi numerati sulle caselle."""
-        self._detected_boxes_highlight = bool(enabled)
-        for number, rect_item in enumerate(self.rectangles, start=1):
+    def _active_rectangles(self):
+        """Rettangoli ancorapresenti nella scena (i comandi di undo/redo
+        possono lasciare riferimenti ormai rimossi in ``self.rectangles``)."""
+        active = []
+        for rect_item in list(self.rectangles):
             try:
-                rect_item.set_detected_highlight(
-                    self._detected_boxes_highlight, number=number
-                )
-            except (RuntimeError, AttributeError):
+                if rect_item.scene() is self._scene:
+                    active.append(rect_item)
+            except RuntimeError:
                 continue
+        return active
+
+    def _marker_numbers_for_text_items(self):
+        """Associa ogni casella di testo al numero del suo blocco rilevato.
+
+        Dopo il rendering i blocchi restano in ``blk_list`` ma i rettangoli
+        non ci sono piu': i marcatori vanno allora sulle caselle di testo,
+        mantenendo la stessa numerazione dei blocchi.
+        """
+        main = self.parent()
+        blk_list = list(getattr(main, 'blk_list', None) or [])
+        active = []
+        for item in list(self.text_items):
+            try:
+                if item.scene() is self._scene:
+                    active.append(item)
+            except RuntimeError:
+                continue
+
+        item_blocks = {}
+        for item in active:
+            try:
+                item_blocks[item] = find_block_for_item(item, blk_list)
+            except RuntimeError:
+                item_blocks[item] = None
+
+        numbers = {}
+        used = set()
+        # Prima i blocchi noti, nell'ordine del rilevamento.
+        for index, blk in enumerate(blk_list, start=1):
+            for item in active:
+                if item in numbers:
+                    continue
+                if item_blocks.get(item) is blk:
+                    numbers[item] = index
+                    used.add(index)
+                    break
+        # Poi le caselle libere (Tastiera), con i primi numeri disponibili.
+        number = 1
+        for item in active:
+            if item in numbers:
+                continue
+            while number in used:
+                number += 1
+            numbers[item] = number
+            used.add(number)
+            number += 1
+        return numbers
+
+    def set_detected_boxes_highlight(self, enabled: bool):
+        """Mostra/nasconde i marcatori rotondi numerati sulle caselle.
+
+        Con i rettangoli presenti i badge vanno su di essi; dopo il rendering,
+        quando i rettangoli sono stati rimossi, vanno sulle caselle di testo
+        cosi' il pulsante "Marcatori" continua a funzionare da on/off.
+        """
+        self._detected_boxes_highlight = bool(enabled)
+        active_rects = self._active_rectangles()
+
+        if active_rects:
+            for number, rect_item in enumerate(active_rects, start=1):
+                try:
+                    rect_item.set_detected_highlight(
+                        self._detected_boxes_highlight, number=number
+                    )
+                except (RuntimeError, AttributeError):
+                    continue
+            for item in list(self.text_items):
+                try:
+                    item.set_detected_highlight(False)
+                except (RuntimeError, AttributeError):
+                    continue
+        else:
+            for item, number in self._marker_numbers_for_text_items().items():
+                try:
+                    item.set_detected_highlight(
+                        self._detected_boxes_highlight, number=number
+                    )
+                except (RuntimeError, AttributeError):
+                    continue
         self._scene.update()
     
     def add_text_item(self, properties) -> TextBlockItem:
@@ -608,6 +766,10 @@ class ImageViewer(QGraphicsView):
         # Rispetta lo stato "Nascondi testo" per le caselle appena create.
         if getattr(self, "text_boxes_hidden", False):
             item.setVisible(False)
+
+        if getattr(self, "_detected_boxes_highlight", False):
+            # Dopo il rendering i marcatori vivono sulle caselle di testo.
+            self.set_detected_boxes_highlight(True)
 
         return item
 
@@ -735,7 +897,10 @@ class ImageViewer(QGraphicsView):
         return result
     
     def clear_text_items(self, delete=True):
-        return self.interaction_manager.clear_text_items(delete)
+        result = self.interaction_manager.clear_text_items(delete)
+        if getattr(self, "_detected_boxes_highlight", False):
+            self.set_detected_boxes_highlight(True)
+        return result
     
     # DrawingManager proxy methods
     def clear_brush_strokes(self, page_switch=False):

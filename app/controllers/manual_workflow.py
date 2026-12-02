@@ -534,7 +534,7 @@ class ManualWorkflowController:
 
             main.batch_report_ctrl.resolve_translated_pages([file_path])
             main.mark_project_dirty()
-            if stats.get("missing") or stats.get("suspicious"):
+            if stats.get("missing") or stats.get("suspicious") or stats.get("empty_transl"):
                 MMessage.warning(
                     text=main.tr(
                         "Alcune caselle non sono state riconosciute o tradotte correttamente."

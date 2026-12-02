@@ -504,7 +504,7 @@ class WorkspaceMixin:
         paint_tools_lay.setSpacing(2)
 
         self.painting_color_button = MColorToolButton(
-            self.tr("Colore Penna/Secchiello")
+            self.tr("Colore Penna/Secchiello/Baloon")
         )
         self.painting_color_button.set_color(QtGui.QColor(0, 0, 0, 255))
         self.painting_color_button.colorChanged.connect(self._on_painting_color_changed)
@@ -535,12 +535,30 @@ class WorkspaceMixin:
         self.bucket_tolerance_spinbox.setToolTip(self.tr("Tol Secchiello"))
         self.bucket_tolerance_spinbox.valueChanged.connect(self._on_bucket_tolerance_changed)
 
+        self.baloon_fill_button = self.create_tool_button(svg="baloon_fill.svg", checkable=True)
+        self.baloon_fill_button.setToolTip(
+            self.tr("Riempimento Baloon (usa il colore Penna/Secchiello)")
+        )
+        self.baloon_fill_button.clicked.connect(self.toggle_baloon_fill_tool)
+        self.tool_buttons["baloon_fill"] = self.baloon_fill_button
+
+        self.baloon_fill_tolerance_spinbox = MSpinBox().small()
+        self.baloon_fill_tolerance_spinbox.setMinimum(0)
+        self.baloon_fill_tolerance_spinbox.setMaximum(100)
+        self.baloon_fill_tolerance_spinbox.setValue(32)
+        self.baloon_fill_tolerance_spinbox.setFixedWidth(55)
+        self.baloon_fill_tolerance_spinbox.setToolTip(self.tr("Tol Riempimento Baloon"))
+        self.baloon_fill_tolerance_spinbox.valueChanged.connect(self._on_baloon_fill_tolerance_changed)
+
         paint_tools_lay.addWidget(self.painting_color_button)
         paint_tools_lay.addWidget(self.pen_button)
         paint_tools_lay.addWidget(self.pen_size_spinbox)
         paint_tools_lay.addSpacing(6)
         paint_tools_lay.addWidget(self.bucket_button)
         paint_tools_lay.addWidget(self.bucket_tolerance_spinbox)
+        paint_tools_lay.addSpacing(6)
+        paint_tools_lay.addWidget(self.baloon_fill_button)
+        paint_tools_lay.addWidget(self.baloon_fill_tolerance_spinbox)
         paint_tools_lay.addStretch()
 
         # --- Canvas & SVG (come nella v2: una riga, undici controlli) --------
@@ -706,6 +724,9 @@ class WorkspaceMixin:
         splitter.setStretchFactor(1, 80)
         splitter.setStretchFactor(2, 10)
 
+        # Memorizza il riferimento per salvare/ripristinare le larghezze delle barre laterali
+        self.main_splitter = splitter
+
         progress_row = QtWidgets.QHBoxLayout()
         progress_row.addWidget(self.loading)
         progress_row.addStretch()
@@ -774,6 +795,40 @@ class WorkspaceMixin:
             else self.tr("Sposta i pulsanti operativi nella barra laterale destra")
         )
 
+    def _cleanup_pipeline_cells(self) -> None:
+        """Rimuove le celle pipeline (pulsante + dropdown) create in precedenza."""
+        for cell in getattr(self, "_pipeline_cells", []):
+            try:
+                cell.setParent(None)
+                cell.deleteLater()
+            except Exception:
+                pass
+        self._pipeline_cells = []
+        # Pulisci anche il contenitore della barra superiore se esiste
+        container = getattr(self, 'pipeline_header_container', None)
+        if container is not None:
+            try:
+                container.setParent(None)
+                container.deleteLater()
+            except Exception:
+                pass
+            self.pipeline_header_container = None
+
+    def _load_pipeline_setting(self, key: str, default: str = "") -> str:
+        """Legge un valore salvato per un dropdown della Pipeline."""
+        settings = QSettings("ComicLabs", "ComicTranslate")
+        settings.beginGroup("pipeline")
+        value = settings.value(key, default)
+        settings.endGroup()
+        return value or default
+
+    def _save_pipeline_setting(self, key: str, value: str) -> None:
+        """Salva un valore per un dropdown della Pipeline."""
+        settings = QSettings("ComicLabs", "ComicTranslate")
+        settings.beginGroup("pipeline")
+        settings.setValue(key, value)
+        settings.endGroup()
+
     def _apply_operations_layout(self, in_side: bool) -> None:
         """Riparenta i controlli operativi nella barra scelta dall'utente."""
         if getattr(self, "_operations_in_sidebar", None) == in_side:
@@ -792,25 +847,136 @@ class WorkspaceMixin:
             self._side_batch_status_row.addWidget(self.batch_report_button)
 
             # Rileva/Riconosci/Traduci, poi Segmenta/Pulisci/Renderizza.
-            for index, button in enumerate(
-                self.hbutton_group.get_button_group().buttons()
-            ):
-                self._side_pipeline_grid.addWidget(button, index // 3, index % 3)
+            # Ogni cella contiene il pulsante e, sotto, il dropdown corrispondente
+            # (o uno spazio vuoto per i pulsanti senza dropdown dedicato).
+            self._cleanup_pipeline_cells()
+            self._pipeline_cells = []
+            buttons = self.hbutton_group.get_button_group().buttons()
+            dropdown_specs = [
+                (self.settings_page.ui.ocr_engines, self.tr("Riconoscimento testo")),   # Rileva -> OCR
+                None,                                                                    # Riconosci -> vuoto
+                (self.settings_page.ui.supported_translators, self.tr("Traduttore")),   # Traduci -> Traduttore
+                (self.settings_page.ui.inpainters, self.tr("Inpainter")),               # Segmenta -> Inpainter
+                None,                                                                    # Pulisci -> vuoto
+                None,                                                                    # Renderizza -> vuoto
+            ]
+            for index, button in enumerate(buttons):
+                cell = QtWidgets.QWidget()
+                cell_layout = QtWidgets.QVBoxLayout(cell)
+                cell_layout.setContentsMargins(0, 0, 0, 0)
+                cell_layout.setSpacing(2)
+                cell_layout.addWidget(button)
+
+                spec = dropdown_specs[index]
+                if spec is not None:
+                    combo_list, _label = spec
+                    combo = MComboBox()
+                    combo.addItems(combo_list)
+                    # Stessa larghezza del pulsante sopra
+                    combo.setSizePolicy(
+                        QtWidgets.QSizePolicy.Policy.Expanding,
+                        QtWidgets.QSizePolicy.Policy.Fixed,
+                    )
+                    cell_layout.addWidget(combo)
+                    # Carica valore salvato e connetti segnale di salvataggio persistente
+                    combo_key = {0: "ocr_combo", 2: "translator_combo", 3: "inpainter_combo"}.get(index)
+                    if combo_key:
+                        saved_value = self._load_pipeline_setting(combo_key)
+                        if saved_value:
+                            combo.setCurrentText(saved_value)
+                        combo.currentIndexChanged.connect(
+                            lambda _, k=combo_key, c=combo: self._save_pipeline_setting(k, c.currentText())
+                        )
+                    # Riferimenti per accesso esterno
+                    if index == 0:
+                        self.pipeline_ocr_combo = combo
+                    elif index == 2:
+                        self.pipeline_translator_combo = combo
+                    elif index == 3:
+                        self.pipeline_inpainter_combo = combo
+                else:
+                    cell_layout.addSpacerItem(
+                        QtWidgets.QSpacerItem(
+                            20, 40,
+                            QtWidgets.QSizePolicy.Policy.Minimum,
+                            QtWidgets.QSizePolicy.Policy.Expanding,
+                        )
+                    )
+                cell_layout.addStretch()
+                self._pipeline_cells.append(cell)
+                self._side_pipeline_grid.addWidget(cell, index // 3, index % 3)
                 button.setSizePolicy(
                     QtWidgets.QSizePolicy.Policy.Expanding,
                     QtWidgets.QSizePolicy.Policy.Fixed,
                 )
             self._side_pipeline_layout.addWidget(self.operations_layout_switch)
         else:
-            for button, policy in zip(
-                self.hbutton_group.get_button_group().buttons(),
-                self._pipeline_button_policies,
-            ):
-                button.setSizePolicy(policy)
-                self.hbutton_group.layout().addWidget(button)
+            self._cleanup_pipeline_cells()
+            
+            # Crea celle pipeline (pulsante + dropdown) anche per la barra superiore.
+            self._pipeline_cells = []
+            buttons = self.hbutton_group.get_button_group().buttons()
+            dropdown_specs = [
+                (self.settings_page.ui.ocr_engines, self.tr("Riconoscimento testo")),
+                None,
+                (self.settings_page.ui.supported_translators, self.tr("Traduttore")),
+                (self.settings_page.ui.inpainters, self.tr("Inpainter")),
+                None,
+                None,
+            ]
+            for index, button in enumerate(buttons):
+                cell = QtWidgets.QWidget()
+                cell_layout = QtWidgets.QVBoxLayout(cell)
+                cell_layout.setContentsMargins(0, 0, 0, 0)
+                cell_layout.setSpacing(2)
+                cell_layout.addWidget(button)
+
+                spec = dropdown_specs[index]
+                if spec is not None:
+                    combo_list, _label = spec
+                    combo = MComboBox()
+                    combo.addItems(combo_list)
+                    combo.setSizePolicy(
+                        QtWidgets.QSizePolicy.Policy.Expanding,
+                        QtWidgets.QSizePolicy.Policy.Fixed,
+                    )
+                    cell_layout.addWidget(combo)
+                    # Carica valore salvato e connetti segnale di salvataggio persistente
+                    combo_key = {0: "ocr_combo", 2: "translator_combo", 3: "inpainter_combo"}.get(index)
+                    if combo_key:
+                        saved_value = self._load_pipeline_setting(combo_key)
+                        if saved_value:
+                            combo.setCurrentText(saved_value)
+                        combo.currentIndexChanged.connect(
+                            lambda _, k=combo_key, c=combo: self._save_pipeline_setting(k, c.currentText())
+                        )
+                    if index == 0:
+                        self.pipeline_ocr_combo = combo
+                    elif index == 2:
+                        self.pipeline_translator_combo = combo
+                    elif index == 3:
+                        self.pipeline_inpainter_combo = combo
+                else:
+                    cell_layout.addSpacerItem(
+                        QtWidgets.QSpacerItem(
+                            20, 40,
+                            QtWidgets.QSizePolicy.Policy.Minimum,
+                            QtWidgets.QSizePolicy.Policy.Expanding,
+                        )
+                    )
+                cell_layout.addStretch()
+                self._pipeline_cells.append(cell)
+
+            # Contenitore orizzontale per la barra superiore
+            self.pipeline_header_container = QtWidgets.QWidget()
+            header_container_layout = QtWidgets.QHBoxLayout(self.pipeline_header_container)
+            header_container_layout.setContentsMargins(0, 0, 0, 0)
+            header_container_layout.setSpacing(4)
+            for cell in self._pipeline_cells:
+                header_container_layout.addWidget(cell)
 
             header_layout = self.operations_top_widget.layout()
-            header_layout.insertWidget(0, self.hbutton_group)
+            header_layout.insertWidget(0, self.pipeline_header_container)
             header_layout.insertWidget(1, self.operations_layout_switch)
             header_layout.insertWidget(3, self.webtoon_toggle)
             header_layout.insertWidget(4, self.manual_radio)

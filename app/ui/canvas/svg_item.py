@@ -1,10 +1,12 @@
 """Item SVG "snello" per la sezione Canvas.
 
-Supporta: rendering di un file SVG, spostamento, ridimensionamento tramite
-un handle in basso a destra o tramite i campi W/H, stili di bordo/riempimento
-(modificando il DOM SVG) e salvataggio del SVG modificato.
+Supporta: rendering di un file SVG, spostamento, ridimensionamento, rotazione,
+stili di bordo/riempimento (modificando il DOM SVG) e salvataggio del SVG
+modificato.
 
-La rotazione e le code dei balloon della versione v2 non sono state portate.
+La cornice di selezione e le maniglie sono disegnate dall'overlay della view
+(``svg_selection_overlay.py``), non da questo item: cosi' restano sopra testo e
+rettangoli e mantengono una dimensione costante a qualsiasi zoom.
 """
 
 import os
@@ -25,6 +27,11 @@ _STYLE_TAGS = {
 
 class SvgItem(QtWidgets.QGraphicsObject):
     """QGraphicsItem che disegna un SVG e ne permette la modifica base."""
+
+    sizeChanged = QtCore.Signal(float, float)
+    rotationChanged = QtCore.Signal(float)
+
+    MIN_SIZE = 1.0
 
     def __init__(self, svg_path=None, svg_content=None, parent=None):
         super().__init__(parent)
@@ -59,10 +66,12 @@ class SvgItem(QtWidgets.QGraphicsObject):
 
         self.setFlags(
             QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsSelectable
-            | QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemIsMovable
             | QtWidgets.QGraphicsItem.GraphicsItemFlag.ItemSendsGeometryChanges
         )
-        self.setAcceptHoverEvents(True)
+        # La rotazione avviene attorno al centro della forma.
+        self.setTransformOriginPoint(
+            self._size.width() / 2.0, self._size.height() / 2.0
+        )
         self.setZValue(SVG_Z_DEFAULT)
 
     # --- geometria ---------------------------------------------------------
@@ -72,43 +81,49 @@ class SvgItem(QtWidgets.QGraphicsObject):
     def size(self):
         return QtCore.QSizeF(self._size)
 
-    def set_size(self, width, height):
-        width = max(1.0, float(width))
-        height = max(1.0, float(height))
+    def set_size(self, width, height, keep_center=False):
+        """Imposta la dimensione dell'SVG.
+
+        ``keep_center`` mantiene fermo il centro in coordinate scena: viene
+        usato dai campi W/H della sidebar per non far "saltare" la forma
+        quando e' ruotata. Il resize interattivo lo lascia a False e riallinea
+        poi l'ancora opposta.
+        """
+        width = max(self.MIN_SIZE, float(width))
+        height = max(self.MIN_SIZE, float(height))
         if width == self._size.width() and height == self._size.height():
             return
+
+        old_center = None
+        if keep_center and self.scene() is not None:
+            old_center = self.mapToScene(self.boundingRect().center())
+
         self.prepareGeometryChange()
         self._size = QtCore.QSizeF(width, height)
+        self.setTransformOriginPoint(width / 2.0, height / 2.0)
+
+        if old_center is not None:
+            new_center = self.mapToScene(self.boundingRect().center())
+            self.setPos(self.pos() + (old_center - new_center))
+
         self.update()
+        self.sizeChanged.emit(width, height)
 
-    def resize_handle_rect(self):
-        """Handle quadrato in basso a destra, visibile quando selezionato."""
-        return QtCore.QRectF(
-            self._size.width() - 6, self._size.height() - 6, 10, 10
-        )
-
-    def handle_at(self, scene_pos):
-        """Restituisce 'br' se il punto e' sull'handle di ridimensionamento."""
-        if not self.isSelected():
-            return None
-        local = self.mapFromScene(scene_pos)
-        if self.resize_handle_rect().contains(local):
-            return 'br'
-        return None
+    def set_rotation(self, angle):
+        """Imposta la rotazione (gradi) ed emette ``rotationChanged``."""
+        angle = float(angle)
+        if abs(angle - self.rotation()) < 1e-9:
+            return
+        self.setRotation(angle)
+        self.rotationChanged.emit(angle)
 
     # --- rendering ---------------------------------------------------------
     def paint(self, painter, option, widget=None):
         painter.save()
-        self._renderer.render(painter, self.boundingRect())
-        if self.isSelected():
-            pen = QtGui.QPen(QtGui.QColor(255, 150, 0), 1, QtCore.Qt.DashLine)
-            painter.setPen(pen)
-            painter.setBrush(QtCore.Qt.NoBrush)
-            painter.drawRect(self.boundingRect().adjusted(0.5, 0.5, -0.5, -0.5))
-            handle = self.resize_handle_rect()
-            painter.setPen(QtGui.QPen(QtGui.QColor(0, 0, 0), 1))
-            painter.setBrush(QtGui.QBrush(QtGui.QColor(255, 160, 0)))
-            painter.drawRect(handle)
+        self._renderer.render(
+            painter,
+            QtCore.QRectF(0, 0, self._size.width(), self._size.height()),
+        )
         painter.restore()
 
     # --- stili -------------------------------------------------------------
@@ -209,19 +224,56 @@ class SvgItem(QtWidgets.QGraphicsObject):
         return {
             'position': (pos.x(), pos.y()),
             'size': (self._size.width(), self._size.height()),
+            'rotation': self.rotation(),
             'z': self.zValue(),
         }
 
     def apply_transform_state(self, state):
         x, y = state['position']
+        # Azzera la rotazione prima di posizionare/ridimensionare: cosi' il
+        # ripristino e' indipendente dall'ordine delle trasformazioni.
+        self.setRotation(0.0)
         self.setPos(QtCore.QPointF(x, y))
         w, h = state['size']
         self.set_size(w, h)
+        self.set_rotation(state.get('rotation', 0.0))
         self.setZValue(state['z'])
 
     # --- I/O ---------------------------------------------------------------
     def svg_content(self):
         return self._svg_content
+
+    def export_svg_content(self):
+        """Contenuto SVG da salvare, con la rotazione applicata al DOM.
+
+        La rotazione vive nello stato dell'item (e quindi nel progetto .ctpr).
+        Quando pero' si esporta un singolo SVG conviene "cuocerla" nel file,
+        come faceva la v2: altrimenti la forma salvata perderebbe l'orientamento.
+        Il contenuto in memoria non viene modificato.
+        """
+        rotation = self.rotation()
+        if abs(rotation) < 0.01:
+            return self._svg_content
+
+        try:
+            ET.register_namespace('', 'http://www.w3.org/2000/svg')
+            root = ET.fromstring(self._svg_content)
+        except ET.ParseError:
+            return self._svg_content
+
+        box = self._renderer.viewBoxF()
+        if box.width() > 0 and box.height() > 0:
+            center = box.center()
+        else:
+            size = self._renderer.defaultSize()
+            center = QtCore.QPointF(size.width() / 2.0, size.height() / 2.0)
+
+        rotate = (
+            f'rotate({rotation:.4f} {center.x():.4f} {center.y():.4f})'
+        )
+        existing = root.get('transform', '').strip()
+        root.set('transform', f'{rotate} {existing}'.strip())
+        return ET.tostring(root, encoding='unicode')
 
     def source_path(self):
         return self._source_path
@@ -231,7 +283,7 @@ class SvgItem(QtWidgets.QGraphicsObject):
 
     def save_to_file(self, path):
         with open(path, 'w', encoding='utf-8') as f:
-            f.write(self._svg_content)
+            f.write(self.export_svg_content())
 
     @staticmethod
     def from_state(data):

@@ -27,6 +27,39 @@ from modules.gvb_keyboard import focus_and_paste
 logger = logging.getLogger(__name__)
 
 
+def _keyed_payload_is_complete(translations: Dict[str, Any]) -> bool:
+    """In modalita' keyed ogni block_N deve avere un valore duale completo.
+
+    L'ultimo blocco puo' comparire in streaming con la sola chiave "orig"
+    e la graffa non ancora chiusa: la presenza della chiave non basta per
+    dichiarare la risposta finita (il valore troncato diventerebbe la
+    traduzione vuota del blocco, vedi bug del blocco finale).
+    """
+    if not translations:
+        return False
+    for key, value in translations.items():
+        name = str(key).strip().lower()
+        if not name.startswith("block_") or not name[6:].isdigit():
+            continue
+        if isinstance(value, dict):
+            dual = value
+        elif isinstance(value, str):
+            raw = value.strip()
+            if not raw.startswith("{"):
+                continue  # stringa piatta: sola traduzione, valore valido
+            try:
+                dual = json.loads(raw)
+            except (ValueError, TypeError):
+                return False
+        else:
+            continue
+        if not isinstance(dual, dict):
+            return False
+        if not any(k in dual for k in ("transl", "translation", "it", "text", "target")):
+            return False
+    return True
+
+
 def get_site_storage_path(site) -> str:
     """Cartella del profilo webview per un sito, creata se non esiste.
 
@@ -609,6 +642,11 @@ class GeminiAutomator:
                     break
                 if result_data and result_data not in ["NOT_FINISHED", "JSON_NOT_FOUND", "INCOMPLETE_JSON", "INVALID_JSON"]:
                     translations, report = parse_translation_payload(result_data, self._expected_count)
+                    if self._keyed_json_mode and not _keyed_payload_is_complete(translations):
+                        # Ultimo blocco ancora in streaming (valore troncato):
+                        # non finalizzare, continua a sondare come INCOMPLETE_JSON.
+                        translations = {}
+                        result_data = "INCOMPLETE_JSON"
                     if self._keyed_json_mode and "block_1" in translations:
                         self._finalize_translation_success(translations, report)
                         break

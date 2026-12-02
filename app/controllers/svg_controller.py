@@ -8,6 +8,7 @@ e la sincronizzazione dei controlli con la selezione corrente.
 import os
 
 from PySide6 import QtWidgets
+from shiboken6 import isValid
 
 from app.ui.canvas.svg_item import SVG_Z_MAX, SVG_Z_MIN
 from app.ui.commands.svg import (
@@ -22,6 +23,7 @@ class SvgController:
     def __init__(self, main):
         self.main = main
         self._syncing = False
+        self._current_svg_item = None
 
     @property
     def viewer(self):
@@ -76,6 +78,9 @@ class SvgController:
             item.set_size(
                 width if width is not None else size.width(),
                 height if height is not None else size.height(),
+                # Con una rotazione attiva, cambiare W/H dal pannello deve
+                # mantenere fermo il centro della forma.
+                keep_center=abs(item.rotation()) > 0.01,
             )
             self._push(
                 SvgTransformCommand(self.viewer, item, old, item.transform_state())
@@ -167,15 +172,87 @@ class SvgController:
             )
 
     # --- sincronizzazione UI ----------------------------------------------
-    def sync_shape_controls(self):
-        """Allinea i controlli della sidebar alla forma selezionata."""
-        items = self._selected()
-        if len(items) != 1:
+    def _ui_alive(self):
+        """True se i widget della sidebar esistono ancora.
+
+        Durante la chiusura della finestra Qt distrugge i figli C++ prima
+        dell'oggetto Python: il segnale di selezione puo' quindi arrivare
+        quando i campi W/H non sono piu' validi.
+        """
+        try:
+            for name in (
+                'width_input', 'height_input',
+                'border_color_button', 'fill_color_button',
+                'svg_border_width_selector',
+            ):
+                getattr(self.main, name).isEnabled()
+        except (RuntimeError, AttributeError):
+            return False
+        return True
+
+    def _on_svg_size_changed(self, width, height):
+        """Aggiorna i campi W/H mentre la forma viene ridimensionata."""
+        if self._syncing or not self._ui_alive():
             return
-        item = items[0]
         self._syncing = True
         try:
-            style = item.style_state()
+            for field, value in (
+                (self.main.width_input, width),
+                (self.main.height_input, height),
+            ):
+                field.blockSignals(True)
+                field.setText(f"{value:.1f}")
+                field.blockSignals(False)
+        except RuntimeError:
+            pass
+        finally:
+            self._syncing = False
+
+    def _disconnect_current_item(self):
+        item = self._current_svg_item
+        self._current_svg_item = None
+        if item is None or not isValid(item):
+            return
+        try:
+            item.sizeChanged.disconnect(self._on_svg_size_changed)
+        except (RuntimeError, TypeError):
+            pass
+
+    def sync_shape_controls(self):
+        """Allinea i controlli della sidebar alla forma selezionata."""
+        if not self._ui_alive():
+            self._disconnect_current_item()
+            return
+        items = self._selected()
+        item = items[0] if len(items) == 1 else None
+
+        if item is not self._current_svg_item:
+            self._disconnect_current_item()
+            if item is not None and not isValid(item):
+                item = None
+            self._current_svg_item = item
+            if item is not None:
+                try:
+                    item.sizeChanged.connect(self._on_svg_size_changed)
+                except RuntimeError:
+                    self._current_svg_item = None
+                    item = None
+
+        self._syncing = True
+        try:
+            if item is None:
+                self.main.width_input.blockSignals(True)
+                self.main.height_input.blockSignals(True)
+                self.main.width_input.clear()
+                self.main.height_input.clear()
+                self.main.width_input.blockSignals(False)
+                self.main.height_input.blockSignals(False)
+                self.main.width_input.setEnabled(False)
+                self.main.height_input.setEnabled(False)
+                return
+
+            self.main.width_input.setEnabled(True)
+            self.main.height_input.setEnabled(True)
             self.main.border_color_button.set_color(item._border_color)
             self.main.fill_color_button.set_color(item._fill_color)
             self.main.svg_border_width_selector.blockSignals(True)

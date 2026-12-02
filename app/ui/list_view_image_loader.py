@@ -264,7 +264,14 @@ class ListViewImageLoader(QObject):
         """Queue an image for loading."""
         if 0 <= index < len(self.file_paths):
             file_path = self.file_paths[index]
-            if ensure_path_materialized(file_path) or os.path.exists(file_path):
+            try:
+                materialized = ensure_path_materialized(file_path)
+            except OSError:
+                # A transient lock (e.g. Windows WinError 5) must not abort the
+                # GUI timer callback. Queue the item anyway so the worker can
+                # retry materialization once the lock is released.
+                materialized = True
+            if materialized or os.path.exists(file_path):
                 self.queue_image_load_requested.emit(index, file_path, self.avatar_size)
                 
                 # Start worker thread and process queue if not already running

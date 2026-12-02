@@ -58,6 +58,12 @@ class ToolStateMixin:
         else:
             self.set_tool(None)
 
+    def toggle_baloon_fill_tool(self):
+        if self.baloon_fill_button.isChecked():
+            self.set_tool("baloon_fill")
+        else:
+            self.set_tool(None)
+
     def toggle_svg_tool(self):
         if self.svg_button.isChecked():
             self.set_tool("svg")
@@ -73,6 +79,9 @@ class ToolStateMixin:
 
     def _on_bucket_tolerance_changed(self, value):
         self.image_viewer.bucket_fill_tolerance = value
+
+    def _on_baloon_fill_tolerance_changed(self, value):
+        self.image_viewer.drawing_manager.baloon_fill_tolerance = int(value)
 
     def set_pen_size(self, size: int):
         self.image_viewer.pen_size = size
@@ -106,6 +115,24 @@ class ToolStateMixin:
     def set_tool(self, tool_name: str):
         self.image_viewer.unsetCursor()
         self.image_viewer.set_tool(tool_name)
+
+        # Quando si attiva pennello o secchiello, disattiva tutte le caselle di testo
+        # selezionate ed esce da ogni modalità di modifica testo. I due modi di lavoro
+        # (testo vs pittura) restano esclusivi.
+        if tool_name in ('brush', 'bucket', 'pen', 'baloon_fill'):
+            self.image_viewer.deselect_all()
+            self.image_viewer.clear_text_edits.emit()
+            # Forza la deselezione visibile di ogni text item (deselect_all potrebbe
+            # non coprire tutti i casi, es. editing mode attivo).
+            for item in self.image_viewer.text_items:
+                try:
+                    item.setSelected(False)
+                    item.editing_mode = False
+                    item.setTextInteractionFlags(
+                        QtCore.Qt.TextInteractionFlag.NoTextInteraction
+                    )
+                except Exception:
+                    pass
 
         for name, button in self.tool_buttons.items():
             if name != tool_name:

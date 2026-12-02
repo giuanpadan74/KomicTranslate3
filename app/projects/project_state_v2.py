@@ -5,11 +5,13 @@ import os
 import sqlite3
 import tempfile
 import threading
+import time
 from typing import TYPE_CHECKING
 
 import msgpack
 
 from .parsers import ProjectDecoder, ProjectEncoder, ensure_string_keys
+from modules.metadata import comic_info as ci
 from modules.utils.file_handler import ensure_prepared_path_materialized
 
 if TYPE_CHECKING:
@@ -40,6 +42,23 @@ def _sha256_bytes(payload: bytes) -> str:
 def _read_file_bytes(path: str) -> bytes:
     with open(path, "rb") as fh:
         return fh.read()
+
+
+def _comic_info_from_manifest(manifest: dict) -> dict:
+    """Legge la scheda dal manifest, preferendo l'XML imbedduto.
+
+    I progetti salvati prima dell'XML avevano solo il dizionario `comic_info`:
+    il fallback mantiene la retrocompatibilita'.
+    """
+    xml_text = manifest.get("comic_info_xml")
+    if isinstance(xml_text, str) and xml_text.strip():
+        try:
+            parsed = ci.from_xml(xml_text)
+            if ci.has_content(parsed):
+                return parsed
+        except Exception:
+            pass
+    return dict(manifest.get("comic_info") or {})
 
 
 def _init_schema(conn: sqlite3.Connection) -> None:
@@ -188,6 +207,10 @@ def ensure_lazy_blob_materialized(path: str) -> bool:
     if not path:
         return False
     abs_path = os.path.abspath(path)
+
+    # Fast path: avoid taking the lock in the common case where the blob has
+    # already been written. This is only an optimistic hint - the authoritative
+    # check is repeated under the lock below.
     try:
         if os.path.isfile(abs_path) and os.path.getsize(abs_path) > 0:
             return True
@@ -195,6 +218,17 @@ def ensure_lazy_blob_materialized(path: str) -> bool:
         pass
 
     with _LAZY_BLOB_LOCK:
+        # Re-check while holding the lock. Two callers (e.g. the GUI thumbnail
+        # queue and the background loader) can both observe a missing file and
+        # then both try to write it. Without this check the second caller would
+        # replace a file that the first caller may already have opened for
+        # reading, which fails on Windows with PermissionError [WinError 5].
+        try:
+            if os.path.isfile(abs_path) and os.path.getsize(abs_path) > 0:
+                return True
+        except Exception:
+            pass
+
         mapped = _LAZY_BLOBS_BY_PATH.get(abs_path)
         if mapped is None:
             return os.path.isfile(abs_path)
@@ -213,7 +247,29 @@ def ensure_lazy_blob_materialized(path: str) -> bool:
         try:
             with open(temp_path, "wb") as fh:
                 fh.write(row[0])
-            os.replace(temp_path, abs_path)
+
+            last_error: OSError | None = None
+            for attempt in range(4):
+                try:
+                    os.replace(temp_path, abs_path)
+                    last_error = None
+                    break
+                except PermissionError as exc:
+                    # Windows denies replacing a file that still has an open
+                    # handle (another reader, an antivirus scan, ...). Accept a
+                    # valid file written by someone else, otherwise retry
+                    # briefly before surfacing the error.
+                    last_error = exc
+                    try:
+                        if os.path.isfile(abs_path) and os.path.getsize(abs_path) > 0:
+                            last_error = None
+                            break
+                    except Exception:
+                        pass
+                    if attempt < 3:
+                        time.sleep(0.01 * (attempt + 1))
+            if last_error is not None:
+                raise last_error
         finally:
             if os.path.exists(temp_path):
                 try:
@@ -387,6 +443,7 @@ def save_state_to_proj_file_v2(comic_translate: "ComicTranslate", file_name: str
         }
         page_rows[page_path] = msgpack.packb(row_payload, default=encoder.encode, use_bin_type=True)
 
+    comic_info = dict(getattr(comic_translate, "comic_info", None) or {})
     manifest = {
         "current_image_index": comic_translate.curr_img_idx,
         "original_image_files": comic_translate.image_files,
@@ -397,7 +454,11 @@ def save_state_to_proj_file_v2(comic_translate: "ComicTranslate", file_name: str
         "webtoon_mode": comic_translate.webtoon_mode,
         "webtoon_view_state": comic_translate.image_viewer.webtoon_view_state,
         "unique_images": ensure_string_keys(unique_images),
-        "comic_info": dict(getattr(comic_translate, "comic_info", None) or {}),
+        "comic_info": comic_info,
+        # La scheda fumetto viaggia dentro il .ctpr come XML reale, non solo
+        # come dizionario: l'XML viene riusato tale quale in export CBZ/ZIP.
+        # Se non ci sono dati dell'albo non si scrive null'altro che i default.
+        "comic_info_xml": ci.to_xml(comic_info) if ci.has_content(comic_info) else None,
     }
     manifest_blob = msgpack.packb(manifest, default=encoder.encode, use_bin_type=True)
 
@@ -470,6 +531,75 @@ def save_state_to_proj_file_v2(comic_translate: "ComicTranslate", file_name: str
             conn.close()
     if use_temp_and_replace and temp_db_path is not None:
         os.replace(temp_db_path, file_name)
+
+
+def load_comic_info_xml_from_project(project_file: str | None) -> str | None:
+    """Restituisce l'XML della scheda fumetto imbedduto in un .ctpr SQLite."""
+    if not project_file or not is_sqlite_project_file(project_file):
+        return None
+    try:
+        conn, conn_lock = _get_cached_connection(project_file)
+        with conn_lock:
+            row = conn.execute(
+                "SELECT manifest_blob FROM project_manifest WHERE id = 1"
+            ).fetchone()
+            if row is not None and row[0]:
+                manifest = msgpack.unpackb(
+                    row[0], object_hook=ProjectDecoder().decode, strict_map_key=True
+                )
+                xml_text = manifest.get("comic_info_xml")
+                if isinstance(xml_text, str) and xml_text.strip() and \
+                        ci.has_content(ci.from_xml(xml_text)):
+                    return xml_text
+                return None
+            # Vecchi progetti che salvavano l'XML nella tabella meta.
+            meta_row = conn.execute(
+                "SELECT value FROM meta WHERE key = 'comic_info_xml'"
+            ).fetchone()
+            if meta_row and meta_row[0] and ci.has_content(ci.from_xml(meta_row[0])):
+                return meta_row[0]
+            return None
+    except Exception:
+        return None
+
+
+def write_comic_info_to_project(project_file: str | None, info: dict) -> bool:
+    """Aggiorna subito la scheda fumetto dentro il .ctpr aperto.
+
+    Scrive solo il manifest (pochi KB), senza risalvare tutte le pagine.
+    Ritorna False se il progetto non e' un .ctpr SQLite pronto all'uso: in
+    quel caso il chiamante deve ricorrere al normale salvataggio completo.
+    """
+    if not project_file or not is_sqlite_project_file(project_file):
+        return False
+    try:
+        info = dict(info or {})
+        xml_text = ci.to_xml(info) if ci.has_content(info) else None
+        conn, conn_lock = _get_cached_connection(project_file)
+        with conn_lock:
+            with conn:
+                row = conn.execute(
+                    "SELECT manifest_blob FROM project_manifest WHERE id = 1"
+                ).fetchone()
+                if not row or not row[0]:
+                    return False
+                manifest = msgpack.unpackb(
+                    row[0], object_hook=ProjectDecoder().decode, strict_map_key=True
+                )
+                if not isinstance(manifest, dict):
+                    return False
+                manifest["comic_info"] = info
+                manifest["comic_info_xml"] = xml_text
+                blob = msgpack.packb(
+                    manifest, default=ProjectEncoder().encode, use_bin_type=True
+                )
+                conn.execute(
+                    "INSERT OR REPLACE INTO project_manifest(id, manifest_blob) VALUES(1, ?)",
+                    (sqlite3.Binary(blob),),
+                )
+        return True
+    except Exception:
+        return False
 
 
 def _materialize_from_manifest_and_pages(
@@ -561,7 +691,7 @@ def _materialize_from_manifest_and_pages(
     comic_translate.curr_img_idx = manifest.get("current_image_index", 0)
     comic_translate.webtoon_mode = manifest.get("webtoon_mode", False)
     comic_translate.image_viewer.webtoon_view_state = manifest.get("webtoon_view_state", {})
-    comic_translate.comic_info = dict(manifest.get("comic_info") or {})
+    comic_translate.comic_info = _comic_info_from_manifest(manifest)
 
     original_image_files = manifest.get("original_image_files", [])
     comic_translate.image_files = [original_to_temp.get(file, file) for file in original_image_files]
@@ -699,6 +829,7 @@ def _load_from_legacy_state_blob(
         "webtoon_view_state": state.get("webtoon_view_state", {}),
         "unique_images": state.get("unique_images", {}),
         "comic_info": state.get("comic_info", {}),
+        "comic_info_xml": state.get("comic_info_xml"),
     }
 
     return _materialize_from_manifest_and_pages(comic_translate, file_name, manifest, page_rows)

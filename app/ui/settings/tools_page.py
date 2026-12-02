@@ -198,6 +198,7 @@ class ToolsPage(QtWidgets.QWidget):
         inpainter_widget, self.inpainter_combo = create_title_and_combo(self.tr("Inpainter"), self.inpainters, h4=False)
         set_combo_box_width(self.inpainter_combo, self.inpainters)
         self.inpainter_combo.setCurrentText(self.tr("AOT"))
+        self.inpainter_combo.currentTextChanged.connect(self._on_inpainter_changed)
 
         inpaint_strategy_widget, self.inpaint_strategy_combo = create_title_and_combo(self.tr("HD Strategy"), self.inpaint_strategy, h4=False)
         set_combo_box_width(self.inpaint_strategy_combo, self.inpaint_strategy)
@@ -290,6 +291,18 @@ class ToolsPage(QtWidgets.QWidget):
             self.hd_strategy_widgets.setFixedHeight(0)
         else:
             self.hd_strategy_widgets.setFixedHeight(self.hd_strategy_widgets.sizeHint().height())
+
+    def _on_inpainter_changed(self, text: str):
+        if text == "Fast Clean":
+            MMessage.warning(
+                text=self.tr(
+                    "Fast Clean non usa reti neurali: è veloce, ma può lasciare macchie "
+                    "su sfondi complessi o dettagliati. Usa LaMa o AOT per risultati migliori."
+                ),
+                parent=self,
+                duration=6,
+                closable=True,
+            )
 
     def _create_section_container(self, title: str, widget: QtWidgets.QWidget) -> QtWidgets.QGroupBox:
         container = QtWidgets.QGroupBox(title)

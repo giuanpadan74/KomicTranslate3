@@ -59,7 +59,7 @@ class SettingsPageUI(QtWidgets.QWidget):
         # config/prompts.json non verrebbero mai ricaricati all'avvio.
         self.saved_prompts = load_saved_prompts()
 
-        self.inpainters = ['LaMa', 'AOT']
+        self.inpainters = ['LaMa', 'AOT', 'Fast Clean']
         self.detectors = ['RT-DETR-v2']
         self.ocr_engines = [
             self.tr("Default"), 

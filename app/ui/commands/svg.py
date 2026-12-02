@@ -50,11 +50,20 @@ class SvgTransformCommand(QUndoCommand):
         self.old_state = dict(old_state)
         self.new_state = dict(new_state)
 
+    def _apply(self, state):
+        self.item.apply_transform_state(state)
+        # Le maniglie di selezione sono disegnate dalla view, fuori dal
+        # boundingRect dell'item: serve un repaint completo del viewport.
+        try:
+            self.viewer.viewport().update()
+        except (AttributeError, RuntimeError):
+            pass
+
     def redo(self):
-        self.item.apply_transform_state(self.new_state)
+        self._apply(self.new_state)
 
     def undo(self):
-        self.item.apply_transform_state(self.old_state)
+        self._apply(self.old_state)
 
 
 class SvgStyleCommand(QUndoCommand):

@@ -1114,11 +1114,12 @@ class ImageStateController:
                 rgb_img = self.main.load_image(file_path)
                 renderer = ImageSaveRenderer(rgb_img)
                 viewer_state = (states.get(file_path) or {}).get("viewer_state", {})
+                brush_strokes = (states.get(file_path) or {}).get("brush_strokes", [])
                 renderer.apply_patches(self.main.image_patches.get(file_path, []))
                 if temp_main_page_context is not None:
-                    renderer.add_state_to_image(viewer_state, index, temp_main_page_context)
+                    renderer.add_state_to_image(viewer_state, index, temp_main_page_context, brush_strokes=brush_strokes)
                 else:
-                    renderer.add_state_to_image(viewer_state)
+                    renderer.add_state_to_image(viewer_state, brush_strokes=brush_strokes)
                 renderer.save_image(output_path)
                 success_count += 1
             except Exception as e:

@@ -931,12 +931,13 @@ class ProjectController:
                     
                     renderer = ImageSaveRenderer(rgb_img)
                     viewer_state = all_pages_current_state[file_path]['viewer_state']
+                    brush_strokes = all_pages_current_state[file_path].get('brush_strokes', [])
 
                     renderer.apply_patches(self.main.image_patches.get(file_path, []))
                     if self.main.webtoon_mode and temp_main_page_context is not None:
-                        renderer.add_state_to_image(viewer_state, page_idx, temp_main_page_context)
+                        renderer.add_state_to_image(viewer_state, page_idx, temp_main_page_context, brush_strokes=brush_strokes)
                     else:
-                        renderer.add_state_to_image(viewer_state)
+                        renderer.add_state_to_image(viewer_state, brush_strokes=brush_strokes)
 
                     sv_pth = os.path.join(group_dir, self._build_export_page_name(page_number, file_path))
                     renderer.save_image(sv_pth)
@@ -998,16 +999,24 @@ class ProjectController:
         if self.main.webtoon_mode:
             loaded_pages = self.main.image_viewer.webtoon_manager.loaded_pages
             for page_idx, file_path in enumerate(self.main.image_files):
+                state = self.main.image_states.get(file_path, {})
                 if page_idx in loaded_pages:
                     viewer_state = self._create_text_items_state_from_scene(page_idx)
                 else:
-                    viewer_state = self.main.image_states.get(file_path, {}).get('viewer_state', {}).copy()
-                all_pages_current_state[file_path] = {'viewer_state': viewer_state}
+                    viewer_state = state.get('viewer_state', {}).copy()
+                all_pages_current_state[file_path] = {
+                    'viewer_state': viewer_state,
+                    'brush_strokes': list(state.get('brush_strokes') or []),
+                }
             return all_pages_current_state
 
         for file_path in self.main.image_files:
-            viewer_state = self.main.image_states.get(file_path, {}).get('viewer_state', {}).copy()
-            all_pages_current_state[file_path] = {'viewer_state': viewer_state}
+            state = self.main.image_states.get(file_path, {})
+            viewer_state = state.get('viewer_state', {}).copy()
+            all_pages_current_state[file_path] = {
+                'viewer_state': viewer_state,
+                'brush_strokes': list(state.get('brush_strokes') or []),
+            }
 
         return all_pages_current_state
 
@@ -1386,6 +1395,13 @@ class ProjectController:
             self.add_recent_project(normalized_path)
             self._refresh_home_screen()
             self.update_ui_from_project()
+            # Se il progetto non aveva scheda ma esiste un ComicInfo.xml
+            # accanto alle immagini/al .ctpr, lo importiamo subito nel progetto.
+            try:
+                from app.controllers.comic_info_controller import auto_import_comic_info_for_project
+                auto_import_comic_info_for_project(self.main)
+            except Exception:
+                logger.debug("ComicInfo sidecar auto-import failed", exc_info=True)
             if hasattr(self.main, "reset_batch_action_gate"):
                 self.main.reset_batch_action_gate()
             if callable(on_success):
@@ -1439,6 +1455,10 @@ class ProjectController:
         settings.beginGroup("MainWindow")
         settings.setValue("geometry", self.main.saveGeometry())
         settings.setValue("state", self.main.saveState())
+        # Salva le larghezze delle barre laterali (stato dello splitter centrale)
+        splitter = getattr(self.main, 'main_splitter', None)
+        if splitter is not None:
+            settings.setValue("sidebar_splitter_state", splitter.saveState())
         settings.endGroup()
 
     def load_main_page_settings(self):
@@ -1477,6 +1497,11 @@ class ProjectController:
             self.main.restoreGeometry(geometry)
         if state is not None:
             self.main.restoreState(state)
+        # Ripristina le larghezze delle barre laterali
+        splitter_state = settings.value("sidebar_splitter_state")
+        splitter = getattr(self.main, 'main_splitter', None)
+        if splitter is not None and splitter_state is not None:
+            splitter.restoreState(splitter_state)
         settings.endGroup()
 
         # Load text rendering settings

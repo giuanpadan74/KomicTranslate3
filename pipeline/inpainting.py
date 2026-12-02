@@ -827,6 +827,13 @@ class InpaintingHandler:
         if working_mask is None or not np.any(working_mask):
             return working_image
 
+        # Fast Clean: solo pulizia rapida, nessuna rete neurale.
+        # Gli altri metodi (LaMa, AOT, MI-GAN) proseguono normalmente sotto.
+        inpainter_key = self.main_page.settings_page.get_tool_selection('inpainter')
+        if inpainter_key == 'Fast Clean':
+            logger.info("Inpaint hybrid: Fast Clean selected, returning after fast bubble cleanup (no NN inpainting)")
+            return working_image
+
         contours, _ = imk.find_contours(working_mask)
         if not contours:
             return working_image

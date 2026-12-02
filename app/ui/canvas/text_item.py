@@ -1,12 +1,13 @@
 from PySide6.QtWidgets import QGraphicsTextItem, QGraphicsItem, \
      QApplication, QWidget, QStyleOptionGraphicsItem
-from PySide6.QtGui import QFont, QCursor, QColor, \
+from PySide6.QtGui import QFont, QCursor, QColor, QBrush, \
      QTextCharFormat, QTextBlockFormat, QTextCursor, QPainter
 from PySide6.QtCore import Qt, QRectF, Signal, QPointF
 import math, copy
 from dataclasses import dataclass
 from enum import Enum
 from .text.vertical_layout import VerticalTextDocumentLayout
+from .marker_badge import draw_marker_badge
 
 
 @dataclass
@@ -61,6 +62,12 @@ class TextBlockItem(QGraphicsTextItem):
              direction=Qt.LayoutDirection.LeftToRight):
 
         super().__init__(text)
+        # Sfondo trasparente per il documento di testo: nessun rettangolo bianco
+        # dietro i glifi, così l'immagine del fumetto sottostante resta visibile.
+        root_fmt = self.document().rootFrame().frameFormat()
+        root_fmt.setBackground(QBrush(Qt.transparent))
+        self.document().rootFrame().setFrameFormat(root_fmt)
+
         self.text_color = render_color
         self.outline = True if outline_color else False
         self.outline_color = outline_color
@@ -96,6 +103,12 @@ class TextBlockItem(QGraphicsTextItem):
         self.old_state = None
 
         self.selection_outlines = []
+
+        # Badge numerato (marcatori): dopo il rendering i rettangoli di
+        # rilevamento vengono rimossi, quindi i marcatori passano su queste
+        # caselle di testo.
+        self.marker_number = None
+        self._marker_visible = False
 
         self.setAcceptHoverEvents(True)
         self.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
@@ -400,12 +413,23 @@ class TextBlockItem(QGraphicsTextItem):
         
         self.update()
 
+    def set_detected_highlight(self, enabled: bool, number=None):
+        """Mostra/nasconde il marcatore rotondo numerato sulla casella."""
+        self._marker_visible = bool(enabled)
+        if number is not None:
+            self.marker_number = int(number)
+        self.update()
+
     def paint(   
         self, 
         painter: QPainter, 
         option: QStyleOptionGraphicsItem, 
         widget: QWidget = None
     ):
+        # Nessun riempimento di sfondo: la casella di testo deve essere trasparente
+        # e mostrare solo i glifi del testo, lasciando visibile l'immagine sottostante.
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(Qt.NoPen)
 
         # Then handle any selection outlines
         if self.selection_outlines:
@@ -443,6 +467,11 @@ class TextBlockItem(QGraphicsTextItem):
         # Draw the normal text on top
         super().paint(painter, option, widget)
 
+        if self._marker_visible and self.marker_number is not None:
+            draw_marker_badge(
+                painter, self.boundingRect(), self.rotation(), self.marker_number
+            )
+
     def _clone_outline_document(self):
         source = self.document()
         doc = source.clone()
@@ -451,6 +480,12 @@ class TextBlockItem(QGraphicsTextItem):
         doc.setDefaultTextOption(source.defaultTextOption())
         doc.setPageSize(source.pageSize())
         doc.setTextWidth(source.textWidth())
+
+        # Mantieni lo sfondo trasparente anche sul documento clonato:
+        # altrimenti QGraphicsTextItem ridisegna il rettangolo bianco dietro il testo.
+        root_fmt = doc.rootFrame().frameFormat()
+        root_fmt.setBackground(QBrush(Qt.transparent))
+        doc.rootFrame().setFrameFormat(root_fmt)
 
         if self.vertical and self.layout:
             vertical_layout = VerticalTextDocumentLayout(
