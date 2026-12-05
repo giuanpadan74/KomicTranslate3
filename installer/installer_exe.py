@@ -23,7 +23,7 @@ import urllib.request
 import zipfile
 
 APP = "KomicTranslate3"
-APP_VERSION = "3.0.4"
+APP_VERSION = "3.0.5"
 PYTHON_MIN = (3, 11)
 PYTHON_WANTED = "3.12.10"
 PYTHON_URL = ("https://www.python.org/ftp/python/3.12.10/"
