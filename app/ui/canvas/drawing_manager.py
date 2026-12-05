@@ -10,9 +10,11 @@ from app.ui.commands.brush import BrushStrokeCommand, ClearBrushStrokesCommand, 
                             SegmentBoxesCommand, EraseUndoCommand
 from app.ui.commands.base import PathCommandBase as pcb
 import imkit as imk
+from modules.utils.paths import get_user_data_dir
 from modules.utils.image_utils import build_block_mask_data, clip_mask_to_bubble, clip_mask_components_to_bubble
 from modules.utils.textblock import adjust_text_line_coordinates
 from modules.detection.utils.content import detect_content_mask_in_bbox
+from .shape_item import ShapeItem
 
 
 class DrawingManager:
@@ -30,6 +32,7 @@ class DrawingManager:
         self.painting_color = QColor(0, 0, 0, 255)
         self.pen_size = 5
         self.pen_scaled_size = 5
+        self.shape_fill_color = QColor(255, 255, 255, 255)
         self.bucket_fill_tolerance = 32
         self.baloon_fill_tolerance = 32
 
@@ -40,6 +43,11 @@ class DrawingManager:
         self.current_path = None
         self.current_path_item = None
         
+        # Shape drawing state (linea, rettangolo, ellisse)
+        self.shape_start = None
+        self.shape_type = None
+        self.shape_preview_item = None
+
         self.before_erase_state = []
         self.after_erase_state = []
 
@@ -135,6 +143,87 @@ class DrawingManager:
         self.current_path_item = None
         self.viewer.drawing_path = None
 
+    # --- Strumenti di forma (linea, rettangolo, ellisse) ------------------
+    def begin_shape(self, shape_type: str, scene_pos: QtCore.QPointF):
+        """Memorizza il punto di partenza per un eventuale disegno forma.
+
+        L'item ShapeItem viene creato solo al primo movimento (in
+        ``update_shape``), cosi' un click singolo sul vuoto non lascia
+        forme fantasma e permette di selezionare forme esistenti.
+        """
+        self.shape_type = shape_type
+        self.shape_start = scene_pos
+        self.shape_preview_item = None
+
+    def update_shape(self, scene_pos: QtCore.QPointF):
+        """Aggiorna l'anteprima (rubber band) durante il trascinamento.
+
+        Crea l'item ShapeItem al primo movimento se non esiste ancora.
+        """
+        if self.shape_start is None or self.shape_type is None:
+            return
+
+        # Crea l'item al primo movimento se non esiste ancora.
+        if self.shape_preview_item is None:
+            item = ShapeItem(shape_type=self.shape_type)
+            item.setPos(self.shape_start)
+            item.setZValue(0.85)
+            item.set_border_width(self.pen_size)
+            main = self.viewer.window()
+            fill_checkbox = getattr(main, "shape_filled_checkbox", None)
+            if fill_checkbox is not None and fill_checkbox.isChecked():
+                item.set_show_fill(True)
+                item.set_fill_color(self.shape_fill_color)
+            else:
+                item.set_show_fill(False)
+            self._scene.addItem(item)
+            self.viewer.add_shape_item(item)
+            self.shape_preview_item = item
+
+        item = self.shape_preview_item
+        try:
+            if item.scene() is not self._scene:
+                return
+        except RuntimeError:
+            return
+
+        x1, y1 = self.shape_start.x(), self.shape_start.y()
+        x2, y2 = scene_pos.x(), scene_pos.y()
+        left = min(x1, x2)
+        top = min(y1, y2)
+        w = max(1.0, abs(x2 - x1))
+        h = max(1.0, abs(y2 - y1))
+
+        item.setPos(left, top)
+        item.set_size(w, h)
+
+        # Per le linee ricalcola il path con gli offset corretti rispetto
+        # all'angolo top-left del bounding box.
+        if self.shape_type == 'line':
+            item._build_path(
+                line_start=QtCore.QPointF(x1 - left, y1 - top),
+                line_end=QtCore.QPointF(x2 - left, y2 - top),
+            )
+
+    def end_shape(self):
+        """Finalizza la forma corrente e crea un comando undo."""
+        if self.shape_preview_item is not None:
+            from app.ui.commands.baloon_fill import BaloonFillCommand
+            command = BaloonFillCommand(self.viewer, self.shape_preview_item, added=True)
+            self.viewer.command_emitted.emit(command)
+
+        self.shape_start = None
+        self.shape_type = None
+        self.shape_preview_item = None
+
+    def shape_filled(self) -> bool:
+        """Restituisce se le forme devono essere disegnate riempite."""
+        main = self.viewer.window()
+        checkbox = getattr(main, "shape_filled_checkbox", None)
+        if checkbox is not None:
+            return checkbox.isChecked()
+        return True
+
     def erase_at(self, pos: QPointF):
         erase_path = QPainterPath()
         erase_path.addEllipse(pos, self.eraser_size, self.eraser_size)
@@ -217,6 +306,10 @@ class DrawingManager:
         if self.viewer.current_tool == 'pen':
             self.viewer.setCursor(self.pen_cursor)
 
+    def set_shape_fill_color(self, color):
+        """Imposta il colore di riempimento delle forme geometriche."""
+        self.shape_fill_color = QColor(color)
+
     def create_inpaint_cursor(self, cursor_type, size):
         size = max(1, size)
         pixmap = QPixmap(size, size)
@@ -247,8 +340,15 @@ class DrawingManager:
         
         # Also collect any currently visible strokes
         for item in self._scene.items():
-            if isinstance(item, QGraphicsPathItem) and item != self.viewer.photo:
-                strokes.append({
+            # Le forme utente ShapeItem non sono QGraphicsPathItem: vanno
+            # salvate separatamente in save_shape_strokes.
+            if not isinstance(item, QGraphicsPathItem) or item == self.viewer.photo:
+                continue
+            # Le forme utente (linea, rettangolo, ellisse) vengono salvate
+            # separatamente in save_shape_strokes per non duplicarle.
+            if getattr(item, "_is_shape", False):
+                continue
+            strokes.append({
                     'path': item.path(),
                     'pen': item.pen().color().name(QColor.HexArgb),
                     'brush': item.brush().color().name(QColor.HexArgb),
@@ -292,13 +392,41 @@ class DrawingManager:
     def clear_brush_strokes(self, page_switch=False):
         if page_switch:      
             items_to_remove = [item for item in self._scene.items()
-                               if isinstance(item, QGraphicsPathItem) and item != self.viewer.photo]
+                               if (isinstance(item, (QGraphicsPathItem, ShapeItem))
+                                   and item != self.viewer.photo)]
             for item in items_to_remove:
                 self._scene.removeItem(item)
+            self.viewer.shape_items.clear()
             self._scene.update()
         else:
             command = ClearBrushStrokesCommand(self.viewer)
             self.viewer.command_emitted.emit(command)
+            
+    # --- Forme utente (linea, rettangolo, ellisse) -------------------------
+    def save_shape_strokes(self) -> List[Dict]:
+        """Serializza solo le forme disegnate dall'utente (linea, rettangolo, ellisse).
+
+        I brush strokes e i segmenti di segmentazione restano in
+        ``brush_strokes``: qui raccogliamo esclusivamente gli item ``ShapeItem``.
+        """
+        strokes = []
+        for item in self._scene.items():
+            if isinstance(item, ShapeItem):
+                strokes.append(item.to_state())
+        return strokes
+
+    def load_shape_strokes(self, strokes: List[Dict]):
+        """Ricrea le forme utente nella scena."""
+        if not strokes:
+            return
+        for stroke in strokes:
+            try:
+                item = ShapeItem.from_state(stroke)
+                self._scene.addItem(item)
+                self.viewer.add_shape_item(item)
+            except Exception:
+                continue
+        self._scene.update()
             
     def clear_brush_strokes_in_scene_rects(self, scene_rects):
         """Clear only strokes covered by completed webtoon inpainting patches."""

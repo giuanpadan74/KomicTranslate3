@@ -24,7 +24,7 @@ class InsertSvgCommand(QUndoCommand):
 
 
 class DeleteSvgItemsCommand(QUndoCommand):
-    """Cancellazione di una o piu' forme (gia' rimosse dalla scena)."""
+    """Cancellazione di una o piu' forme SVG (gia' rimosse dalla scena)."""
 
     def __init__(self, viewer, items):
         super().__init__()
@@ -38,6 +38,23 @@ class DeleteSvgItemsCommand(QUndoCommand):
     def undo(self):
         for item in self.items:
             self.viewer.add_svg_item(item)
+
+
+class DeleteShapeItemsCommand(QUndoCommand):
+    """Cancellazione di una o piu' forme geometriche (linea, rettangolo, ellisse)."""
+
+    def __init__(self, viewer, items):
+        super().__init__()
+        self.viewer = viewer
+        self.items = list(items)
+
+    def redo(self):
+        for item in self.items:
+            self.viewer.remove_shape_item(item)
+
+    def undo(self):
+        for item in self.items:
+            self.viewer.add_shape_item(item)
 
 
 class SvgTransformCommand(QUndoCommand):

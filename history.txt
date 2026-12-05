@@ -4,7 +4,19 @@ nasce l'esigenza di personalizzare il progetto per rendere le operazioni di OCR 
 
 (modifiche in ordine inverso)
 
+4 dicembre 2026  (v3.0.5)
+- min e max font copiati in home 'Rendering del testo' (sincronizzati con impostazioni)
+- aggiunti strumenti Painting: linea, rettangolo, ellisse (selezionabili, ridimensionabili, ruotabili)
+- aggiunto selettore colore riempimento forme
+- fix: contorno (outline) spostato sulla stessa riga degli strumenti di stile testo
+- fix: esportazione .PSD cuoce SVG/pennello/forme nell'immagine base, testo resta layer editabile
+- fix: segni di segmentazione rossi (#80ff0000) non permangono più in export .cbz/.zip/.pdf/.psd
+- cancellazione forme e SVG con tasto Canc/Backspace (con undo/redo)
+- tutte le forme salvate nei progetti .ctpr e esportate in PDF/CBZ/ZIP/PSD
+- nuova icona rettangolo bianca per tema scuro
+
 2 dicembre 2026  (v3.0.4)
+- sistemato rettangolo SVG in Canvas
 - Canva/SVG: cornice di selezione con 8 maniglie, resize con ancora opposta
   (angoli proporzionali, lati indipendenti) e rotazione con snap a 15°
   tenendo premuto Shift

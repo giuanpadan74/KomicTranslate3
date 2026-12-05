@@ -1,9 +1,9 @@
-"""Cornice di selezione e maniglie per le forme SVG.
+"""Cornice di selezione e maniglie per le forme SVG e le forme geometriche.
 
 La cornice viene disegnata dalla view in coordinate viewport, sopra tutti gli
 item della scena. In questo modo le maniglie restano grandi uguali a qualsiasi
 zoom e non vengono coperte da testo o rettangoli, indipendentemente dallo
-z-order dell'SVG.
+z-order dell'item.
 """
 
 import math
@@ -11,10 +11,9 @@ import math
 from PySide6 import QtGui
 from PySide6.QtCore import QPointF, QRectF, Qt
 
-
 # Ordine voluto: prima gli angoli (che hanno priorita' sui lati quando i
 # rettangoli di hit-test si sovrappongono), poi i lati.
-SVG_RESIZE_HANDLES = (
+RESIZE_HANDLES = (
     'top_left', 'top_right', 'bottom_right', 'bottom_left',
     'top', 'right', 'bottom', 'left',
 )
@@ -36,8 +35,8 @@ _RESIZE_CURSORS = {
 }
 
 
-class SvgSelectionOverlay:
-    """Disegna e intercetta le maniglie delle forme SVG selezionate."""
+class ShapeSelectionOverlay:
+    """Disegna e intercetta le maniglie delle forme SVG e geometriche selezionate."""
 
     def __init__(self, viewer):
         self.viewer = viewer
@@ -98,6 +97,12 @@ class SvgSelectionOverlay:
                     result.append(item)
             except RuntimeError:
                 continue
+        for item in self.viewer.get_selected_shape_items():
+            try:
+                if item.scene() is self.viewer._scene:
+                    result.append(item)
+            except RuntimeError:
+                continue
         return result
 
     def handle_at(self, view_pos):
@@ -115,7 +120,7 @@ class SvgSelectionOverlay:
 
             if self._hit_rect(points['rotation']).contains(view_pos):
                 return item, 'rotation'
-            for name in SVG_RESIZE_HANDLES:
+            for name in RESIZE_HANDLES:
                 if self._hit_rect(points[name]).contains(view_pos):
                     return item, name
         return None, None
@@ -127,7 +132,6 @@ class SvgSelectionOverlay:
     def cursor_for(self, item, handle):
         steps = self._rotation_steps(item)
         if handle == 'rotation':
-            # La freccia di rotazione segue l'orientamento della forma.
             names = (
                 'top', 'top_right', 'right', 'bottom_right',
                 'bottom', 'bottom_left', 'left', 'top_left',
@@ -145,8 +149,6 @@ class SvgSelectionOverlay:
             return
 
         painter.save()
-        # Il painter di drawForeground e' in coordinate scena: lo riportiamo
-        # in coordinate viewport per avere maniglie di dimensione fissa.
         painter.resetTransform()
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing, True)
 
@@ -178,7 +180,7 @@ class SvgSelectionOverlay:
             painter.setPen(handle_pen)
             painter.setBrush(handle_brush)
             half = HANDLE_SIZE / 2.0
-            for name in SVG_RESIZE_HANDLES:
+            for name in RESIZE_HANDLES:
                 point = points[name]
                 painter.drawRect(QRectF(
                     point.x() - half, point.y() - half,

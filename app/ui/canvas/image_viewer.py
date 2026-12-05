@@ -14,8 +14,10 @@ from .webtoons.webtoon_manager import LazyWebtoonManager
 from .interaction_manager import InteractionManager
 from .event_handler import EventHandler
 from .svg_item import SvgItem
-from .svg_selection_overlay import SvgSelectionOverlay
+from .svg_selection_overlay import ShapeSelectionOverlay
+from .shape_item import ShapeItem
 from app.controllers.text_centering import find_block_for_item
+from app.ui.commands.svg import DeleteSvgItemsCommand, DeleteShapeItemsCommand
 
 
 class ImageViewer(QGraphicsView):
@@ -78,8 +80,9 @@ class ImageViewer(QGraphicsView):
         self.rectangles: list[MoveableRectItem] = []
         self.text_items: list[TextBlockItem] = []
         self.svg_items: list[SvgItem] = []
+        self.shape_items: list[ShapeItem] = []
         self.selected_rect: MoveableRectItem = None
-        self.svg_overlay = SvgSelectionOverlay(self)
+        self.shape_overlay = ShapeSelectionOverlay(self)
         self._scene.selectionChanged.connect(self.viewport().update)
 
         # View toggles (porting dalla v2)
@@ -396,6 +399,63 @@ class ImageViewer(QGraphicsView):
         self.svg_items.clear()
         self.viewport().update()
 
+    def add_shape_item(self, item: ShapeItem):
+        self.shape_items.append(item)
+
+    def remove_shape_item(self, item: ShapeItem):
+        try:
+            if item.scene() is self._scene:
+                self._scene.removeItem(item)
+        except RuntimeError:
+            pass
+        if item in self.shape_items:
+            self.shape_items.remove(item)
+        self.viewport().update()
+
+    def clear_shape_items(self):
+        for item in list(self.shape_items):
+            try:
+                if item.scene() is self._scene:
+                    self._scene.removeItem(item)
+            except RuntimeError:
+                pass
+        self.shape_items.clear()
+        self.viewport().update()
+
+    def get_selected_shape_items(self):
+        result = []
+        for item in list(self.shape_items):
+            try:
+                if item.isSelected() and item.scene() is self._scene:
+                    result.append(item)
+            except RuntimeError:
+                continue
+        return result
+
+    def deselect_shape_items(self, except_item=None):
+        """Deseleziona tutte le forme, salvo quella indicata."""
+        for item in list(self.shape_items):
+            if item is except_item:
+                continue
+            try:
+                if item.isSelected():
+                    item.setSelected(False)
+            except RuntimeError:
+                continue
+
+    def shape_item_at(self, scene_pos: QPointF):
+        """Trova la forma geometrica sotto il punto scena."""
+        for item in reversed(self.shape_items):
+            try:
+                if item.scene() is not self._scene:
+                    continue
+                item_pos = item.mapFromScene(scene_pos)
+                if item.shape().contains(item_pos):
+                    return item
+            except RuntimeError:
+                continue
+        return None
+
     # Event Handler Methods (Delegated to EventHandler)
     def mousePressEvent(self, event):
         self.event_handler.handle_mouse_press(event)
@@ -414,11 +474,31 @@ class ImageViewer(QGraphicsView):
 
     def drawForeground(self, painter, rect):
         super().drawForeground(painter, rect)
-        overlay = getattr(self, 'svg_overlay', None)
+        overlay = getattr(self, 'shape_overlay', None)
         if overlay is not None:
             overlay.paint(painter)
 
     def keyPressEvent(self, event):
+        # Cancella forme geometriche e SVG selezionate con Canc o Backspace.
+        if event.key() in (Qt.Key_Delete, Qt.Key_Backspace):
+            shape_items = self.get_selected_shape_items()
+            svg_items = self.get_selected_svg_items()
+            if not shape_items and not svg_items:
+                super().keyPressEvent(event)
+                return
+            items = list(shape_items) + list(svg_items)
+            for item in items:
+                if isinstance(item, ShapeItem):
+                    self.remove_shape_item(item)
+                elif isinstance(item, SvgItem):
+                    self.remove_svg_item(item)
+            if shape_items:
+                self.command_emitted.emit(DeleteShapeItemsCommand(self, shape_items))
+            if svg_items:
+                self.command_emitted.emit(DeleteSvgItemsCommand(self, svg_items))
+            event.accept()
+            return
+
         # QGraphicsView consuma le frecce senza propagarle alla finestra
         # principale: le inoltriamo al gestore comune per spostare la casella
         # selezionata anche quando il canvas ha il focus.
@@ -911,6 +991,12 @@ class ImageViewer(QGraphicsView):
 
     def save_brush_strokes(self) -> List[Dict]:
         return self.drawing_manager.save_brush_strokes()
+
+    def save_shape_strokes(self) -> List[Dict]:
+        return self.drawing_manager.save_shape_strokes()
+
+    def load_shape_strokes(self, strokes: List[Dict]):
+        self.drawing_manager.load_shape_strokes(strokes)
 
     def draw_segmentation_lines(self, text_bbox, image=None, stroke=None):
         self.drawing_manager.draw_segmentation_lines(text_bbox, image, stroke)

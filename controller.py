@@ -832,6 +832,7 @@ class ComicTranslate(ComicTranslateUI):
             states[path] = {
                 "viewer_state": dict(state.get("viewer_state") or {}),
                 "brush_strokes": list(state.get("brush_strokes") or []),
+                "shape_strokes": list(state.get("shape_strokes") or []),
             }
         self.loading.setVisible(True)
         self.run_threaded(
@@ -1387,6 +1388,17 @@ class ComicTranslate(ComicTranslateUI):
         return True
 
     def keyPressEvent(self, event):
+        # Cancella la forma SVG selezionata con il tasto Canc/Backspace.
+        if event.key() in (QtCore.Qt.Key_Delete, QtCore.Qt.Key_Backspace):
+            svg_items = self.image_viewer.get_selected_svg_items()
+            if svg_items:
+                items = list(svg_items)
+                for item in items:
+                    self.image_viewer.remove_svg_item(item)
+                from app.ui.commands.svg import DeleteSvgItemsCommand
+                self.push_command(DeleteSvgItemsCommand(self.image_viewer, items))
+                event.accept()
+                return
         if self.handle_arrow_key(event):
             return
         super().keyPressEvent(event)

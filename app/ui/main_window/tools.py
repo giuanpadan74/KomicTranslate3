@@ -64,6 +64,39 @@ class ToolStateMixin:
         else:
             self.set_tool(None)
 
+    def toggle_line_tool(self):
+        if self.shape_line_button.isChecked():
+            self.set_tool("line")
+            size = self.image_viewer.pen_size
+            if hasattr(self, "pen_size_spinbox"):
+                self.pen_size_spinbox.blockSignals(True)
+                self.pen_size_spinbox.setValue(size)
+                self.pen_size_spinbox.blockSignals(False)
+        else:
+            self.set_tool(None)
+
+    def toggle_rect_tool(self):
+        if self.shape_rect_button.isChecked():
+            self.set_tool("rect")
+            size = self.image_viewer.pen_size
+            if hasattr(self, "pen_size_spinbox"):
+                self.pen_size_spinbox.blockSignals(True)
+                self.pen_size_spinbox.setValue(size)
+                self.pen_size_spinbox.blockSignals(False)
+        else:
+            self.set_tool(None)
+
+    def toggle_ellipse_tool(self):
+        if self.shape_ellipse_button.isChecked():
+            self.set_tool("ellipse")
+            size = self.image_viewer.pen_size
+            if hasattr(self, "pen_size_spinbox"):
+                self.pen_size_spinbox.blockSignals(True)
+                self.pen_size_spinbox.setValue(size)
+                self.pen_size_spinbox.blockSignals(False)
+        else:
+            self.set_tool(None)
+
     def toggle_svg_tool(self):
         if self.svg_button.isChecked():
             self.set_tool("svg")
@@ -76,6 +109,10 @@ class ToolStateMixin:
 
     def _on_pen_size_changed(self, value):
         self.set_pen_size(value)
+
+    def _on_shape_fill_color_changed(self, color):
+        """Colore di riempimento per le forme geometriche."""
+        self.image_viewer.drawing_manager.set_shape_fill_color(color)
 
     def _on_bucket_tolerance_changed(self, value):
         self.image_viewer.bucket_fill_tolerance = value
@@ -119,7 +156,7 @@ class ToolStateMixin:
         # Quando si attiva pennello o secchiello, disattiva tutte le caselle di testo
         # selezionate ed esce da ogni modalità di modifica testo. I due modi di lavoro
         # (testo vs pittura) restano esclusivi.
-        if tool_name in ('brush', 'bucket', 'pen', 'baloon_fill'):
+        if tool_name in ('brush', 'bucket', 'pen', 'baloon_fill', 'line', 'rect', 'ellipse'):
             self.image_viewer.deselect_all()
             self.image_viewer.clear_text_edits.emit()
             # Forza la deselezione visibile di ogni text item (deselect_all potrebbe

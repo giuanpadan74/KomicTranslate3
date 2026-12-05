@@ -69,6 +69,7 @@ class ImageStateController:
         file_path: str,
         viewer_state: dict,
         brush_strokes: list,
+        shape_strokes: list,
         blk_list: list,
         skip_status: bool,
         existing_state: dict | None = None,
@@ -85,6 +86,7 @@ class ImageStateController:
                 self.main.lang_mapping,
             ),
             "brush_strokes": brush_strokes,
+            "shape_strokes": shape_strokes,
             "blk_list": blk_list,
             "skip": skip_status,
             "export_group_name": str(
@@ -1115,11 +1117,12 @@ class ImageStateController:
                 renderer = ImageSaveRenderer(rgb_img)
                 viewer_state = (states.get(file_path) or {}).get("viewer_state", {})
                 brush_strokes = (states.get(file_path) or {}).get("brush_strokes", [])
+                shape_strokes = (states.get(file_path) or {}).get("shape_strokes", [])
                 renderer.apply_patches(self.main.image_patches.get(file_path, []))
                 if temp_main_page_context is not None:
-                    renderer.add_state_to_image(viewer_state, index, temp_main_page_context, brush_strokes=brush_strokes)
+                    renderer.add_state_to_image(viewer_state, index, temp_main_page_context, brush_strokes=brush_strokes, shape_strokes=shape_strokes)
                 else:
-                    renderer.add_state_to_image(viewer_state, brush_strokes=brush_strokes)
+                    renderer.add_state_to_image(viewer_state, brush_strokes=brush_strokes, shape_strokes=shape_strokes)
                 renderer.save_image(output_path)
                 success_count += 1
             except Exception as e:
@@ -1131,16 +1134,22 @@ class ImageStateController:
         # For regular mode only
         skip_status = self.main.image_states.get(file, {}).get('skip', False)
         brush_strokes = self.main.image_viewer.save_brush_strokes()
+        shape_strokes = self.main.image_viewer.save_shape_strokes()
         # Se la scena è stata pulita (es. cambio pagina) ma image_states ha già
         # degli stroke salvati per questa pagina, non li resettiamo a [].
         if not brush_strokes and file in self.main.image_states:
             existing = self.main.image_states[file].get('brush_strokes')
             if existing:
                 brush_strokes = existing
+        if not shape_strokes and file in self.main.image_states:
+            existing_shape = self.main.image_states[file].get('shape_strokes')
+            if existing_shape:
+                shape_strokes = existing_shape
         self.main.image_states[file] = self._build_image_state(
             file,
             self.main.image_viewer.save_state(),
             brush_strokes,
+            shape_strokes,
             self.main.blk_list.copy(),
             skip_status,
         )
@@ -1200,6 +1209,7 @@ class ImageStateController:
                     self.main.s_combo.blockSignals(False)
                     self.main.t_combo.blockSignals(False)
                     viewer.load_brush_strokes(state['brush_strokes'])
+                    viewer.load_shape_strokes(state.get('shape_strokes', []))
 
                     # add_text_item/add_rectangle used by load_state already emit the
                     # viewer's connect_* signals, so no extra signal wiring is needed here.

@@ -207,6 +207,7 @@ class InteractionManager:
         self.viewer.selected_rect = None
         if include_svg:
             self.viewer.deselect_svg_items()
+        self.viewer.deselect_shape_items()
         self.viewer.setCursor(QtGui.QCursor(QtCore.Qt.CursorShape.PointingHandCursor))
         
     def clear_rectangles(self, page_switch=False):

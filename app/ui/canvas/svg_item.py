@@ -50,12 +50,32 @@ class SvgItem(QtWidgets.QGraphicsObject):
         if not self._renderer.isValid():
             raise ValueError("SVG non valido")
 
-        default_size = self._renderer.defaultSize()
-        self._size = QtCore.QSizeF(
-            float(default_size.width()), float(default_size.height())
-        )
+        # --- dimensione naturale -------------------------------------------
+        # QSvgRenderer.defaultSize() si basa su width/height del root <svg>.
+        # Se il file usa solo viewBox (o width/height in cm/mm/in), la
+        # dimensione di default puo' non coincidere con il disegno visibile.
+        # Preferiamo il viewBox quando e' valido, e memorizziamo l'offset per
+        # ridisegnare il contenuto partendo da (0,0) locale.
+        view_box = self._renderer.viewBoxF()
+        if (
+            view_box.isValid()
+            and view_box.width() > 0
+            and view_box.height() > 0
+        ):
+            self._size = QtCore.QSizeF(
+                float(view_box.width()), float(view_box.height())
+            )
+            self._svg_offset = view_box.topLeft()
+        else:
+            default_size = self._renderer.defaultSize()
+            self._size = QtCore.QSizeF(
+                float(default_size.width()), float(default_size.height())
+            )
+            self._svg_offset = QtCore.QPointF(0.0, 0.0)
+
         if self._size.width() <= 0 or self._size.height() <= 0:
             self._size = QtCore.QSizeF(100, 100)
+            self._svg_offset = QtCore.QPointF(0.0, 0.0)
 
         # Stili (in v2 default: bordo nero 2, fill bianco con alpha 180).
         self._border_color = QtGui.QColor(0, 0, 0, 255)
@@ -120,6 +140,10 @@ class SvgItem(QtWidgets.QGraphicsObject):
     # --- rendering ---------------------------------------------------------
     def paint(self, painter, option, widget=None):
         painter.save()
+        # Compensa l'offset del viewBox cosi' il disegno parte da (0,0) locale
+        # e coincide con il rettangolo di selezione / maniglie arancioni.
+        if not self._svg_offset.isNull():
+            painter.translate(-self._svg_offset.x(), -self._svg_offset.y())
         self._renderer.render(
             painter,
             QtCore.QRectF(0, 0, self._size.width(), self._size.height()),

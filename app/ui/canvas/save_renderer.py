@@ -28,7 +28,7 @@ class ImageSaveRenderer:
         bytes_per_line = channel * width
         return QtGui.QImage(rgb_img.data, width, height, bytes_per_line, QtGui.QImage.Format.Format_RGB888)
 
-    def add_state_to_image(self, state, page_idx=None, main_page=None, brush_strokes=None):
+    def add_state_to_image(self, state, page_idx=None, main_page=None, brush_strokes=None, shape_strokes=None):
         # Add spanning text items if we have the context to do so
         if page_idx is not None and main_page is not None:
             self.add_spanning_text_items(state, page_idx, main_page)
@@ -84,6 +84,10 @@ class ImageSaveRenderer:
         # altrimenti spariscono da "Salva tutto", ZIP/CBZ e PDF.
         self.add_brush_strokes_to_scene(brush_strokes or [])
 
+        # Forme utente (linea, rettangolo, ellisse): vanno anch'esse nell'immagine
+        # esportata/salvata, altrimenti spariscono da ZIP/CBZ/PDF.
+        self.add_shape_strokes_to_scene(shape_strokes or [])
+
     def add_brush_strokes_to_scene(self, brush_strokes):
         """Aggiunge i tratti del pennello (e della penna) alla scena di rendering.
 
@@ -119,14 +123,92 @@ class ImageSaveRenderer:
                 pen.setJoinStyle(QtCore.Qt.RoundJoin)
 
                 brush_color = QtGui.QColor(stroke.get('brush', '#00000000'))
+                # I tratti di segmentazione generati (#80ff0000) sono solo
+                # maschere di lavoro per l'inpainting: non vanno rasterizzati
+                # nell'immagine esportata (PDF/CBZ/ZIP/PSD), altrimenti
+                # permangono come segni rossi visibili sulla pagina.
                 if brush_color == QtGui.QColor("#80ff0000"):
-                    item = self.scene.addPath(path, pen, QtGui.QBrush(brush_color))
+                    continue
+                if brush_color == QtGui.QColor("#00000000"):
+                    # Nessun riempimento: solo contorno.
+                    self.scene.addPath(path, pen)
                 else:
-                    item = self.scene.addPath(path, pen)
-                item.setZValue(stroke.get('z', 0.8))
+                    brush = QtGui.QBrush(brush_color)
+                    self.scene.addPath(path, pen, brush)
             except Exception:
                 # Un tratto malformato non deve bloccare l'esportazione.
                 continue
+
+    def add_shape_strokes_to_scene(self, shape_strokes):
+        """Aggiunge le forme utente (linea, rettangolo, ellisse) alla scena di rendering.
+
+        Le forme vengono rasterizzate nell'immagine esportata/salvata (PDF, CBZ, ZIP)
+        così non spariscono quando si salva il progetto o si esporta l'albo.
+
+        ``shape_strokes`` e' una lista di dict prodotti da ``ShapeItem.to_state()``.
+        """
+        if not shape_strokes:
+            return
+        for stroke in shape_strokes:
+            try:
+                style = stroke.get('style', {})
+                transform = stroke.get('transform', {})
+                shape_type = stroke.get('shape_type', 'rect')
+                w, h = transform.get('size', (100, 100))
+                x, y = transform.get('position', (0, 0))
+                rotation = transform.get('rotation', 0.0)
+                z = transform.get('z', 0.85)
+
+                path = QtGui.QPainterPath()
+                if shape_type == 'line':
+                    path.moveTo(0, 0)
+                    path.lineTo(w, h)
+                elif shape_type == 'rect':
+                    path.addRect(0, 0, w, h)
+                elif shape_type == 'ellipse':
+                    path.addEllipse(0, 0, w, h)
+                else:
+                    continue
+
+                pen = QtGui.QPen()
+                pen.setColor(QtGui.QColor(style.get('border_color', '#000000ff')))
+                pen.setWidth(style.get('border_width', 2))
+                pen.setStyle(QtCore.Qt.SolidLine)
+                pen.setCapStyle(QtCore.Qt.RoundCap)
+                pen.setJoinStyle(QtCore.Qt.RoundJoin)
+
+                brush_color = QtGui.QColor(style.get('fill_color', '#00000000'))
+                if style.get('show_fill', False) and brush_color != QtGui.QColor("#00000000"):
+                    brush = QtGui.QBrush(brush_color)
+                else:
+                    brush = QtCore.Qt.NoBrush
+
+                item = self.scene.addPath(path, pen, brush)
+                item.setPos(x, y)
+                item.setRotation(rotation)
+                item.setZValue(z)
+            except Exception:
+                continue
+
+    def add_overlays_to_scene(self, state: dict, brush_strokes: list, shape_strokes: list):
+        """Aggiunge solo gli elementi di sovrapposizione (SVG, pennello, forme)
+        alla scena di rendering, SENZA i testi.
+
+        Usato per l'export PSD: il testo resta come layer editabile di Photoshop,
+        mentre pennello, forme e SVG vengono cotti nell'immagine base.
+        """
+        # SVG items
+        for data in state.get('svg_items_state', []):
+            try:
+                self.scene.addItem(SvgItem.from_state(data))
+            except Exception:
+                continue
+
+        # Brush strokes (penna, secchiello)
+        self.add_brush_strokes_to_scene(brush_strokes or [])
+
+        # Shape strokes (linea, rettangolo, ellisse)
+        self.add_shape_strokes_to_scene(shape_strokes or [])
 
     def add_spanning_text_items(self, viewer_state, page_idx, main_page):
         """

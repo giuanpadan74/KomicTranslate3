@@ -1075,8 +1075,8 @@ class TextController:
             align_id = self.main.alignment_tool_group.get_dayu_checked()
             alignment = self.main.button_to_alignment[align_id]
             direction = render_settings.direction
-            max_font_size = self.main.settings_page.get_max_font_size()
-            min_font_size = self.main.settings_page.get_min_font_size()
+            max_font_size = int(self.main.max_font_spinbox.value())
+            min_font_size = int(self.main.min_font_spinbox.value())
             setting_font_color = QColor(render_settings.color)
             outline_color = (
                 QColor(render_settings.outline_color)
@@ -1243,8 +1243,8 @@ class TextController:
             lambda: format_translations(self.main.blk_list, trg_lng_cd, upper_case=upper)
             )
 
-            min_font_size = self.main.settings_page.get_min_font_size()
-            max_font_size = self.main.settings_page.get_max_font_size()
+            min_font_size = int(self.main.min_font_spinbox.value())
+            max_font_size = int(self.main.max_font_spinbox.value())
 
             align_id = self.main.alignment_tool_group.get_dayu_checked()
             alignment = self.main.button_to_alignment[align_id]
@@ -1295,8 +1295,8 @@ class TextController:
         return TextRenderingSettings(
             alignment_id = self.main.alignment_tool_group.get_dayu_checked(),
             font_family = self.main.font_dropdown.currentText(),
-            min_font_size = int(self.main.settings_page.ui.min_font_spinbox.value()),
-            max_font_size = int(self.main.settings_page.ui.max_font_spinbox.value()),
+            min_font_size = int(self.main.min_font_spinbox.value()),
+            max_font_size = int(self.main.max_font_spinbox.value()),
             color = self.main.block_font_color_button.property('selected_color'),
             upper_case = self.main.settings_page.ui.uppercase_checkbox.isChecked(),
             outline = self.main.outline_checkbox.isChecked(),

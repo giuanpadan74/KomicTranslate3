@@ -297,7 +297,30 @@ class WorkspaceMixin:
         self.line_spacing_dropdown.setFixedWidth(60)
         self.line_spacing_dropdown.set_editable(True)
 
+        self.min_font_spinbox = MSpinBox().small()
+        self.min_font_spinbox.setFixedWidth(60)
+        self.min_font_spinbox.setMaximum(100)
+        self.min_font_spinbox.setValue(5)
+        self.min_font_spinbox.setToolTip(self.tr("Minimum Font Size"))
+
+        self.max_font_spinbox = MSpinBox().small()
+        self.max_font_spinbox.setFixedWidth(60)
+        self.max_font_spinbox.setMaximum(100)
+        self.max_font_spinbox.setValue(40)
+        self.max_font_spinbox.setToolTip(self.tr("Maximum Font Size"))
+
+        # Keep the settings-page spinboxes in sync when the user tweaks them
+        # from the rendering area (workspace).
+        self.min_font_spinbox.valueChanged.connect(
+            lambda v: self.settings_page.ui.min_font_spinbox.setValue(v)
+        )
+        self.max_font_spinbox.valueChanged.connect(
+            lambda v: self.settings_page.ui.max_font_spinbox.setValue(v)
+        )
+
         font_settings_layout.addWidget(self.font_dropdown)
+        font_settings_layout.addWidget(self.min_font_spinbox)
+        font_settings_layout.addWidget(self.max_font_spinbox)
         font_settings_layout.addWidget(self.font_size_dropdown)
         font_settings_layout.addWidget(self.line_spacing_dropdown)
         font_settings_layout.addStretch()
@@ -348,9 +371,6 @@ class WorkspaceMixin:
         main_text_settings_layout.addWidget(self.underline_button)
         main_text_settings_layout.addWidget(self.remove_newlines_button)
         main_text_settings_layout.addWidget(self.tastiera_button)
-        main_text_settings_layout.addStretch()
-
-        outline_settings_layout = QtWidgets.QHBoxLayout()
 
         self.outline_checkbox = MCheckBox(self.tr("Outline"))
         self.outline_checkbox.setChecked(dflt_outline_check)
@@ -367,14 +387,15 @@ class WorkspaceMixin:
         self.outline_width_dropdown.addItems(["1.0", "1.15", "1.3", "1.4", "1.5"])
         self.outline_width_dropdown.set_editable(True)
 
-        outline_settings_layout.addWidget(self.outline_checkbox)
-        outline_settings_layout.addWidget(self.outline_font_color_button)
-        outline_settings_layout.addWidget(self.outline_width_dropdown)
-        outline_settings_layout.addStretch()
+        # Contour (outline) controls live on the same row as the other text
+        # styling tools, as shown in the rendering area.
+        main_text_settings_layout.addWidget(self.outline_checkbox)
+        main_text_settings_layout.addWidget(self.outline_font_color_button)
+        main_text_settings_layout.addWidget(self.outline_width_dropdown)
+        main_text_settings_layout.addStretch()
 
         text_render_layout.addLayout(font_settings_layout)
         text_render_layout.addLayout(main_text_settings_layout)
-        text_render_layout.addLayout(outline_settings_layout)
 
         box_tools_lay = QtWidgets.QHBoxLayout()
 
@@ -550,15 +571,53 @@ class WorkspaceMixin:
         self.baloon_fill_tolerance_spinbox.setToolTip(self.tr("Tol Riempimento Baloon"))
         self.baloon_fill_tolerance_spinbox.valueChanged.connect(self._on_baloon_fill_tolerance_changed)
 
+        # --- Strumenti di forma base (linea, rettangolo, ellisse) ---------
+        self.shape_line_button = self.create_tool_button(svg="minus_line.svg", checkable=True)
+        self.shape_line_button.setToolTip(self.tr("Linea retta"))
+        self.shape_line_button.clicked.connect(self.toggle_line_tool)
+        self.tool_buttons["line"] = self.shape_line_button
+
+        self.shape_rect_button = self.create_tool_button(svg="rectangle_line.svg", checkable=True)
+        self.shape_rect_button.setToolTip(self.tr("Rettangolo"))
+        self.shape_rect_button.clicked.connect(self.toggle_rect_tool)
+        self.tool_buttons["rect"] = self.shape_rect_button
+
+        self.shape_ellipse_button = self.create_tool_button(svg="circle.svg", checkable=True)
+        self.shape_ellipse_button.setToolTip(self.tr("Ellisse / Cerchio"))
+        self.shape_ellipse_button.clicked.connect(self.toggle_ellipse_tool)
+        self.tool_buttons["ellipse"] = self.shape_ellipse_button
+
+        self.shape_filled_checkbox = MCheckBox(self.tr("Riempito"))
+        self.shape_filled_checkbox.setChecked(True)
+        self.shape_filled_checkbox.setToolTip(
+            self.tr("Disegna la forma riempita (altrimenti solo contorno)")
+        )
+
+        self.shape_fill_color_button = MColorToolButton(self.tr("Colore riempimento forma"))
+        self.shape_fill_color_button.set_color(QtGui.QColor(255, 255, 255, 255))
+        self.shape_fill_color_button.colorChanged.connect(self._on_shape_fill_color_changed)
+
         paint_tools_lay.addWidget(self.painting_color_button)
         paint_tools_lay.addWidget(self.pen_button)
         paint_tools_lay.addWidget(self.pen_size_spinbox)
         paint_tools_lay.addSpacing(6)
-        paint_tools_lay.addWidget(self.bucket_button)
-        paint_tools_lay.addWidget(self.bucket_tolerance_spinbox)
+
+        # Strumenti di forma base (linea, rettangolo, ellisse)
+        paint_tools_lay.addWidget(self.shape_line_button)
+        paint_tools_lay.addWidget(self.shape_rect_button)
+        paint_tools_lay.addWidget(self.shape_ellipse_button)
+        paint_tools_lay.addWidget(self.shape_filled_checkbox)
+        paint_tools_lay.addWidget(self.shape_fill_color_button)
         paint_tools_lay.addSpacing(6)
+
+        # Riempimento baloon
         paint_tools_lay.addWidget(self.baloon_fill_button)
         paint_tools_lay.addWidget(self.baloon_fill_tolerance_spinbox)
+        paint_tools_lay.addSpacing(6)
+
+        # Secchiello in fondo
+        paint_tools_lay.addWidget(self.bucket_button)
+        paint_tools_lay.addWidget(self.bucket_tolerance_spinbox)
         paint_tools_lay.addStretch()
 
         # --- Canvas & SVG (come nella v2: una riga, undici controlli) --------

@@ -932,12 +932,13 @@ class ProjectController:
                     renderer = ImageSaveRenderer(rgb_img)
                     viewer_state = all_pages_current_state[file_path]['viewer_state']
                     brush_strokes = all_pages_current_state[file_path].get('brush_strokes', [])
+                    shape_strokes = all_pages_current_state[file_path].get('shape_strokes', [])
 
                     renderer.apply_patches(self.main.image_patches.get(file_path, []))
                     if self.main.webtoon_mode and temp_main_page_context is not None:
-                        renderer.add_state_to_image(viewer_state, page_idx, temp_main_page_context, brush_strokes=brush_strokes)
+                        renderer.add_state_to_image(viewer_state, page_idx, temp_main_page_context, brush_strokes=brush_strokes, shape_strokes=shape_strokes)
                     else:
-                        renderer.add_state_to_image(viewer_state, brush_strokes=brush_strokes)
+                        renderer.add_state_to_image(viewer_state, brush_strokes=brush_strokes, shape_strokes=shape_strokes)
 
                     sv_pth = os.path.join(group_dir, self._build_export_page_name(page_number, file_path))
                     renderer.save_image(sv_pth)
@@ -968,6 +969,21 @@ class ProjectController:
         for page_idx, file_path in enumerate(self.main.image_files):
             rgb_img = self.main.load_image(file_path)
             viewer_state = copy.deepcopy(all_pages_current_state[file_path].get('viewer_state', {}))
+            brush_strokes = all_pages_current_state[file_path].get('brush_strokes', [])
+            shape_strokes = all_pages_current_state[file_path].get('shape_strokes', [])
+
+            # Cuocere le sovrapposizioni non-testuali (SVG, pennello, forme)
+            # sull'immagine base per l'export PSD. Il testo resta come layer
+            # editabile di Photoshop, gestito separatamente da psd_exporter.
+            has_overlays = (
+                viewer_state.get('svg_items_state')
+                or brush_strokes
+                or shape_strokes
+            )
+            if has_overlays:
+                renderer = ImageSaveRenderer(rgb_img)
+                renderer.add_overlays_to_scene(viewer_state, brush_strokes, shape_strokes)
+                rgb_img = renderer.render_to_image()
 
             if self.main.webtoon_mode and temp_main_page_context is not None:
                 renderer = ImageSaveRenderer(rgb_img)
@@ -976,10 +992,10 @@ class ProjectController:
             patch_list = copy.deepcopy(self.main.image_patches.get(file_path, []))
             text_items = viewer_state.get('text_items_state', [])
             logger.info(
-                "PSD page %d (%s): patches=%d, text_items=%d, viewer_state_keys=%s",
+                "PSD page %d (%s): patches=%d, text_items=%d, viewer_state_keys=%s, has_overlays=%s",
                 page_idx, os.path.basename(file_path),
                 len(patch_list), len(text_items) if text_items else 0,
-                list(viewer_state.keys()),
+                list(viewer_state.keys()), has_overlays,
             )
 
             pages.append(
@@ -1007,6 +1023,7 @@ class ProjectController:
                 all_pages_current_state[file_path] = {
                     'viewer_state': viewer_state,
                     'brush_strokes': list(state.get('brush_strokes') or []),
+                    'shape_strokes': list(state.get('shape_strokes') or []),
                 }
             return all_pages_current_state
 
@@ -1016,6 +1033,7 @@ class ProjectController:
             all_pages_current_state[file_path] = {
                 'viewer_state': viewer_state,
                 'brush_strokes': list(state.get('brush_strokes') or []),
+                'shape_strokes': list(state.get('shape_strokes') or []),
             }
 
         return all_pages_current_state
@@ -1518,6 +1536,8 @@ class ProjectController:
         max_font_size = settings.value('max_font_size', 40) # Default value is 40
         self.main.settings_page.ui.min_font_spinbox.setValue(int(min_font_size))
         self.main.settings_page.ui.max_font_spinbox.setValue(int(max_font_size))
+        self.main.min_font_spinbox.setValue(int(min_font_size))
+        self.main.max_font_spinbox.setValue(int(max_font_size))
 
         color = settings.value('color', '#000000')
         self.main.block_font_color_button.setStyleSheet(f"background-color: {color}; border: none; border-radius: 5px;")
