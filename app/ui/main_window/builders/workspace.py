@@ -325,6 +325,32 @@ class WorkspaceMixin:
         font_settings_layout.addWidget(self.line_spacing_dropdown)
         font_settings_layout.addStretch()
 
+        # --- Filtro dropdown dimensione carattere per min/max --------------
+        self.font_size_values = ["4", "6", "8", "9", "10", "11", "12", "14", "16", "18", "20", "22", "24", "28", "32", "36", "48", "72"]
+
+        def _update_font_size_dropdown():
+            min_val = int(self.min_font_spinbox.value())
+            max_val = int(self.max_font_spinbox.value())
+            current_text = self.font_size_dropdown.currentText()
+
+            self.font_size_dropdown.blockSignals(True)
+            self.font_size_dropdown.clear()
+            for v in self.font_size_values:
+                iv = int(v)
+                if min_val <= iv <= max_val:
+                    self.font_size_dropdown.addItem(v)
+
+            valid_texts = [self.font_size_dropdown.itemText(i) for i in range(self.font_size_dropdown.count())]
+            if current_text in valid_texts:
+                self.font_size_dropdown.setCurrentText(current_text)
+            elif valid_texts:
+                self.font_size_dropdown.setCurrentText(valid_texts[0])
+            self.font_size_dropdown.blockSignals(False)
+
+        self.min_font_spinbox.valueChanged.connect(lambda _: _update_font_size_dropdown())
+        self.max_font_spinbox.valueChanged.connect(lambda _: _update_font_size_dropdown())
+        _update_font_size_dropdown()
+
         main_text_settings_layout = QtWidgets.QHBoxLayout()
 
         settings = QSettings("ComicLabs", "ComicTranslate")

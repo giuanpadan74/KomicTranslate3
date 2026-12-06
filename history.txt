@@ -14,6 +14,7 @@ nasce l'esigenza di personalizzare il progetto per rendere le operazioni di OCR 
 - cancellazione forme e SVG con tasto Canc/Backspace (con undo/redo)
 - tutte le forme salvate nei progetti .ctpr e esportate in PDF/CBZ/ZIP/PSD
 - nuova icona rettangolo bianca per tema scuro
+- fix: dropdown dimensione carattere mostra solo valori compresi tra min e max
 
 2 dicembre 2026  (v3.0.4)
 - sistemato rettangolo SVG in Canvas
