@@ -569,7 +569,7 @@ class ImageViewer(QGraphicsView):
             original_transform = self.transform()
             self._scene.views()[0].resetTransform()
             self._scene.setSceneRect(0, 0, original_size.width(), original_size.height())
-            self._scene.render(painter)
+            self._render_scene_fixed(painter)
             painter.end()
 
 
@@ -626,7 +626,35 @@ class ImageViewer(QGraphicsView):
         arr = arr.reshape((height, width, 3))
 
         return arr
-    
+
+    def _render_scene_fixed(self, painter: QtGui.QPainter):
+        """Renderizza la scena evitando che ``QGraphicsScene.render`` riempia i
+        ``QGraphicsPathItem`` col colore nero del ``QBrush`` predefinito.
+
+        I tratti disegnati con la penna/il pennello di Painting vengono creati
+        con ``scene.addPath(path, pen)`` e nessun pennello: il ``QBrush`` di
+        default è ``NoBrush`` ma con colore ``#ff000000`` (nero). Su un
+        ``QImage``, ``scene.render`` riempie comunque il path di quel colore
+        nero, facendo apparire le pennellate bianche come nere nell'esportazione
+        immagine singola (``save_current_image``).
+
+        Impostando temporaneamente il pennello a trasparente prima del render e
+        ripristinandolo dopo, il tratto viene tracciato solo col colore della
+        penna (es. bianco), senza effetti collaterali sulla scena visualizzata.
+        """
+        path_items = [
+            it for it in self._scene.items()
+            if isinstance(it, QtWidgets.QGraphicsPathItem) and it != self.photo
+        ]
+        saved = {id(it): it.brush() for it in path_items}
+        try:
+            for it in path_items:
+                it.setBrush(QtGui.QBrush(QtCore.Qt.transparent))
+            self._scene.render(painter)
+        finally:
+            for it in path_items:
+                it.setBrush(saved[id(it)])
+
     def qimage_from_array(self, img_array: np.ndarray):
         height, width, channel = img_array.shape
         bytes_per_line = 3 * width

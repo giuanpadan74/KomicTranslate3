@@ -99,6 +99,7 @@ class PageListView(QListWidget):
     del_img = Signal(list)
     toggle_skip_img = Signal(list, bool)  # list of images, bool for skip status (True=skip, False=unskip)
     translate_imgs = Signal(list)
+    rename_img = Signal(str)  # old file path to rename
     order_changed = Signal(list)  # reordered item identities (file paths when available)
 
     def __init__(self) -> None:
@@ -184,6 +185,8 @@ class PageListView(QListWidget):
 
     def contextMenuEvent(self, event: QContextMenuEvent):
         menu = MMenu(parent=self)
+        item = self.itemAt(event.pos())
+
         insert = menu.addAction(self.tr('Insert'))
         delete_act = menu.addAction(self.tr('Delete'))
 
@@ -201,6 +204,12 @@ class PageListView(QListWidget):
 
         translate_act = menu.addAction(self.tr('Translate'))
         translate_act.triggered.connect(self.translate_selected_items)
+
+        if item is not None:
+            rename_act = menu.addAction(self.tr('Rename'))
+            rename_act.triggered.connect(
+                lambda: self.rename_img.emit(self._item_identity(item))
+            )
 
         menu.exec_(event.globalPos())
         super().contextMenuEvent(event)

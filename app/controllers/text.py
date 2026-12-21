@@ -258,7 +258,7 @@ class TextController:
         self.main.set_tool(None)
         self.main.mark_project_dirty()
         self.main.mark_current_page_blocks_edited()
-        self.main.image_ctrl.save_current_image_state()
+        self._persist_image_state_safe()
 
     def on_blk_rendered(self, text: str, font_size: int, blk: TextBlock, image_path: str):
         if not self.main.webtoon_mode:
@@ -434,6 +434,10 @@ class TextController:
                 cursor = self.main.t_text_edit.textCursor()
                 cursor.setPosition(cursor_position)
                 self.main.t_text_edit.setTextCursor(cursor)
+
+            # Persist subito così l'esportazione CBZ/ZIP/PDF (che legge da
+            # image_states) vede la modifica fatta dalla barra laterale.
+            self._persist_image_state_safe()
             if (old_translation is None or old_translation == new_text) and (
                 old_item_text is None or old_item_text == new_text
             ):
@@ -447,6 +451,13 @@ class TextController:
         blk = self._find_text_block_for_item(text_item)
         if blk:
             blk.translation = new_text
+
+        # Persist immediatamente su image_states: l'esportazione CBZ/ZIP/PDF
+        # ricostruisce le pagine da image_states (non dalla scena live), quindi
+        # senza questo passaggio una modifica al testo fatta sulla scena andrebbe
+        # persa se l'export avviene prima che il comando differito (400ms) venga
+        # committato.
+        self._persist_image_state_safe()
 
         if self.main.curr_tblock_item == text_item and not self._is_updating_from_edit:
             self.main.curr_tblock = blk
@@ -603,6 +614,18 @@ class TextController:
             command.redo()
             self.main.mark_project_dirty()
 
+    def _persist_image_state_safe(self) -> None:
+        """Salva lo stato della pagina corrente senza far mai fallire l'editing.
+
+        Il salvataggio è una pura operazione di persistenza: un suo errore
+        (indice fuori intervallo, scena assente, ...) non deve interrompere
+        lo slot che sta applicando la modifica di testo.
+        """
+        try:
+            self.main.image_ctrl.save_current_image_state()
+        except Exception as exc:
+            print(f"[text] save_current_image_state non riuscita: {exc!r}")
+
     def apply_text_from_command(self, text_item: TextBlockItem, text: str,
                                 html: str | None = None, blk: TextBlock | None = None):
         self._suspend_text_command = True
@@ -629,6 +652,14 @@ class TextController:
         if text_item:
             self._last_item_text[text_item] = text
             self._last_item_html[text_item] = text_item.document().toHtml()
+
+        # Mantieni image_states sincronizzato con la scena live subito dopo
+        # ogni modifica al testo. L'esportazione CBZ/ZIP/PDF (e "salva tutte")
+        # ricostruisce le pagine da image_states, mentre il salvataggio
+        # immagine singola renderizza la scena live: senza questo passaggio
+        # la correzione di una casella di testo andrebbe persa in export.
+        if text_item:
+            self._persist_image_state_safe()
 
     # Formatting actions
     def on_font_dropdown_change(self, font_family: str):

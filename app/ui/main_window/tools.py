@@ -304,30 +304,30 @@ class ToolStateMixin:
             self.font_dropdown.setCurrentText(resolved_family)
 
     def update_font_dropdown(self):
-        """Show only the font families enabled in Settings -> Text rendering."""
+        """Show only the font families enabled in Settings -> Text rendering.
+
+        The "Carattere" dropdown must list exactly the fonts the user enabled in
+        Impostazioni | Rendering testo (Available Fonts), nothing more: it must
+        never fall back to showing every system font.
+        """
         settings_page = getattr(self, "settings_page", None)
         if settings_page is None:
             return
 
-        selected_fonts = settings_page.get_selected_fonts()
-        # An explicit "none" must not leave rendering with an empty font family.
-        if not selected_fonts:
-            return
+        selected_fonts = settings_page.get_selected_fonts() or []
+        available = set(QtGui.QFontDatabase().families())
 
         current_font = self.font_dropdown.currentText()
         self.font_dropdown.blockSignals(True)
         try:
             self.font_dropdown.clear()
-            for family in QtGui.QFontDatabase().families():
-                if family in selected_fonts:
+            # Preserve the order shown in the settings page; skip families that
+            # are no longer available to Qt.
+            for family in selected_fonts:
+                if family in available:
                     self.font_dropdown.addItem(family)
         finally:
             self.font_dropdown.blockSignals(False)
-
-        if self.font_dropdown.count() == 0:
-            # Stored families no longer installed: fall back to every font.
-            for family in QtGui.QFontDatabase().families():
-                self.font_dropdown.addItem(family)
 
         index = self.font_dropdown.findText(current_font)
         if index >= 0:

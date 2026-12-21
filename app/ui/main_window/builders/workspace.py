@@ -899,6 +899,41 @@ class WorkspaceMixin:
                 pass
             self.pipeline_header_container = None
 
+    def _equalize_manual_button_widths(self) -> None:
+        """Forza tutti e 6 i pulsanti manuali ad avere la stessa larghezza
+        e a espandersi per occupare tutta la larghezza della barra."""
+        buttons = self.hbutton_group.get_button_group().buttons()
+        if len(buttons) < 6:
+            return
+        # Calcola la larghezza massima necessaria
+        max_width = max(b.sizeHint().width() for b in buttons)
+        max_width = max(max_width, 110)
+        for b in buttons:
+            # Rimuovi fixed width, usa Expanding per occupare tutto lo spazio
+            b.setMinimumWidth(max_width)
+            b.setMaximumWidth(16777215)
+            b.setSizePolicy(
+                QtWidgets.QSizePolicy.Policy.Expanding,
+                QtWidgets.QSizePolicy.Policy.Fixed,
+            )
+
+    def _equalize_dropdown_widths(self) -> None:
+        """Forza i dropdown di Riconosci e Traduci ad avere la stessa larghezza."""
+        ocr_combo = getattr(self, "pipeline_ocr_combo", None)
+        tr_combo = getattr(self, "pipeline_translator_combo", None)
+        if ocr_combo is None or tr_combo is None:
+            return
+        w_ocr = ocr_combo.sizeHint().width()
+        w_tr = tr_combo.sizeHint().width()
+        max_w = max(w_ocr, w_tr, 150)
+        for combo in (ocr_combo, tr_combo):
+            combo.setMinimumWidth(max_w)
+            combo.setMaximumWidth(16777215)
+            combo.setSizePolicy(
+                QtWidgets.QSizePolicy.Policy.Expanding,
+                QtWidgets.QSizePolicy.Policy.Fixed,
+            )
+
     def _load_pipeline_setting(self, key: str, default: str = "") -> str:
         """Legge un valore salvato per un dropdown della Pipeline."""
         settings = QSettings("ComicLabs", "ComicTranslate")
@@ -938,8 +973,8 @@ class WorkspaceMixin:
             self._pipeline_cells = []
             buttons = self.hbutton_group.get_button_group().buttons()
             dropdown_specs = [
-                (self.settings_page.ui.ocr_engines, self.tr("Riconoscimento testo")),   # Rileva -> OCR
-                None,                                                                    # Riconosci -> vuoto
+                None,                                                                    # Rileva -> vuoto
+                (self.settings_page.ui.ocr_engines, self.tr("Riconoscimento testo")),   # Riconosci -> OCR
                 (self.settings_page.ui.supported_translators, self.tr("Traduttore")),   # Traduci -> Traduttore
                 (self.settings_page.ui.inpainters, self.tr("Inpainter")),               # Segmenta -> Inpainter
                 None,                                                                    # Pulisci -> vuoto
@@ -964,7 +999,7 @@ class WorkspaceMixin:
                     )
                     cell_layout.addWidget(combo)
                     # Carica valore salvato e connetti segnale di salvataggio persistente
-                    combo_key = {0: "ocr_combo", 2: "translator_combo", 3: "inpainter_combo"}.get(index)
+                    combo_key = {1: "ocr_combo", 2: "translator_combo", 3: "inpainter_combo"}.get(index)
                     if combo_key:
                         saved_value = self._load_pipeline_setting(combo_key)
                         if saved_value:
@@ -973,7 +1008,7 @@ class WorkspaceMixin:
                             lambda _, k=combo_key, c=combo: self._save_pipeline_setting(k, c.currentText())
                         )
                     # Riferimenti per accesso esterno
-                    if index == 0:
+                    if index == 1:
                         self.pipeline_ocr_combo = combo
                     elif index == 2:
                         self.pipeline_translator_combo = combo
@@ -1027,7 +1062,7 @@ class WorkspaceMixin:
                     )
                     cell_layout.addWidget(combo)
                     # Carica valore salvato e connetti segnale di salvataggio persistente
-                    combo_key = {0: "ocr_combo", 2: "translator_combo", 3: "inpainter_combo"}.get(index)
+                    combo_key = {1: "ocr_combo", 2: "translator_combo", 3: "inpainter_combo"}.get(index)
                     if combo_key:
                         saved_value = self._load_pipeline_setting(combo_key)
                         if saved_value:
@@ -1035,7 +1070,7 @@ class WorkspaceMixin:
                         combo.currentIndexChanged.connect(
                             lambda _, k=combo_key, c=combo: self._save_pipeline_setting(k, c.currentText())
                         )
-                    if index == 0:
+                    if index == 1:
                         self.pipeline_ocr_combo = combo
                     elif index == 2:
                         self.pipeline_translator_combo = combo
@@ -1070,6 +1105,11 @@ class WorkspaceMixin:
             header_layout.insertWidget(7, self.translate_button)
             header_layout.insertWidget(8, self.cancel_button)
             header_layout.insertWidget(9, self.batch_report_button)
+
+        # Rendi tutti i 6 pulsanti manuali della stessa larghezza (entrambe le modalità)
+        self._equalize_manual_button_widths()
+        # Rendi i dropdown Riconosci e Traduci della stessa larghezza
+        self._equalize_dropdown_widths()
 
         self.operations_top_widget.setVisible(not in_side)
         self._operations_section.setVisible(in_side)

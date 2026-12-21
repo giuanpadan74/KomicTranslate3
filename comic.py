@@ -3,6 +3,17 @@ import logging
 import hashlib
 import json
 import threading
+
+# Log di sessione su logs/session.log (troncato a ogni avvio): va installato
+# PRIMA di logging.basicConfig e prima delle importazioni pesanti, cosi' cattura
+# anche i print/warning emessi durante l'avvio. Best-effort: non blocca mai l'app.
+try:
+    from modules.utils.session_log import setup_session_log, install_qt_message_handler
+    SESSION_LOG_PATH = setup_session_log(os.path.dirname(os.path.abspath(__file__)))
+    install_qt_message_handler()
+except Exception:
+    SESSION_LOG_PATH = None
+
 from PySide6.QtGui import QIcon, QPixmap
 from PySide6.QtCore import QSettings, QTranslator, QLocale, \
     Qt, QTimer, QThread, QObject, Signal, Slot, QEvent

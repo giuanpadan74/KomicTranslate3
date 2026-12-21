@@ -348,15 +348,28 @@ class DrawingManager:
             # separatamente in save_shape_strokes per non duplicarle.
             if getattr(item, "_is_shape", False):
                 continue
+            # Il colore del pennello e' significativo solo per i riempimenti
+            # baloon e per le maschere di segmentazione (#80ff0000). I tratti
+            # disegnati a mano con la penna/il pennello di Painting non hanno
+            # un riempimento reale: il QBrush predefinito e' NoBrush ma con
+            # colore nero '#ff000000', che verrebbe interpretato come un
+            # riempimento nero nell'esportazione (CBZ/ZIP/PDF/PSD), facendo
+            # apparire le pennellate nere invece che del colore scelto.
+            # Lo normalizziamo a trasparente cosi' il tratto viene
+            # rasterizzato solo come contorno col colore della penna.
+            brush_color = item.brush().color().name(QColor.HexArgb)
+            is_baloon = bool(getattr(item, '_baloon_fill', False))
+            if not is_baloon and brush_color != "#80ff0000":
+                brush_color = "#00000000"
             strokes.append({
                     'path': item.path(),
                     'pen': item.pen().color().name(QColor.HexArgb),
-                    'brush': item.brush().color().name(QColor.HexArgb),
+                    'brush': brush_color,
                     'width': item.pen().width(),
                     'z': item.zValue(),
                     # Forme del riempimento baloon: vanno ricaricate con
                     # riempimento e senza contorno (pen NoPen).
-                    'baloon_fill': bool(getattr(item, '_baloon_fill', False)),
+                    'baloon_fill': is_baloon,
                 })
         return strokes
 

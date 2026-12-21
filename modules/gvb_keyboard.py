@@ -25,14 +25,58 @@ def _enum_visible_windows():
     return results
 
 
+def _tap_alt(user32):
+    """Tap di ALT: trucco noto per sbloccare il foreground-lock di Windows.
+
+    Senza questo, SetForegroundWindow di un processo in background viene
+    rifiutato silenziosamente e i tasti finiscono su un'altra finestra.
+    """
+    try:
+        user32.keybd_event(0x12, 0, 0, 0)
+        time.sleep(0.05)
+        user32.keybd_event(0x12, 0, 2, 0)
+        time.sleep(0.05)
+    except Exception:
+        pass
+
+
+def _get_foreground(user32):
+    """HWND della finestra in foreground, tipizzato correttamente (64-bit).
+
+    Senza restype esplicito ctypes tronca il ritorno a c_int e il confronto
+    con l'HWND potrebbe fallire su Windows a 64 bit.
+    """
+    try:
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        return int(user32.GetForegroundWindow() or 0)
+    except Exception:
+        return 0
+
+
 def send_ctrl_v_to_window(hwnd):
-    """Simula Ctrl+V per incollare dalla clipboard a livello di sistema."""
+    """Simula Ctrl+V per incollare dalla clipboard a livello di sistema.
+
+    Verifica che la finestra abbia DAVVERO il focus prima di mandare i tasti:
+    se il focus non si ottiene entro i retry, restituisce False senza inviare
+    nulla (prima inviava comunque i tasti, che finivano sulla finestra
+    sbagliata - Stadio A, sonda 1).
+    """
     try:
         user32 = ctypes.windll.user32
         user32.ShowWindow(hwnd, 5)
-        user32.SetForegroundWindow(hwnd)
-        time.sleep(0.2)
-        
+        focused = False
+        for tent in range(3):
+            user32.SetForegroundWindow(hwnd)
+            time.sleep(0.2)
+            if _get_foreground(user32) == int(hwnd):
+                focused = True
+                break
+            if tent == 0:
+                _tap_alt(user32)
+        if not focused:
+            print(f"[GVB] Focus non ottenuto su HWND {hwnd}: Ctrl+V non inviato")
+            return False
+
         user32.keybd_event(0x11, 0, 0, 0)
         time.sleep(0.05)
         user32.keybd_event(ord('V'), 0, 0, 0)

@@ -12,16 +12,20 @@ from modules.gemini_copy_guard import guarded_copy_response
 from modules.gemini_extract_scripts import get_js_extract
 from modules.gemini_translation_payload import parse_translation_payload
 from modules.gemini_scripts import get_js_check_ready, get_js_inject, get_js_consent, get_js_wait_for_send_button, get_js_verify_input
-from modules.gemini_scripts_image import get_js_paste_image, get_js_check_image_loaded, get_js_has_pending_image
+from modules.gemini_scripts_image import get_js_has_pending_image
+from modules.gvb_image_clipboard import copy_image_file_to_windows_clipboard
 from modules.gvb_scripts import (
-    get_js_attach_and_upload_image,
     get_js_click_new_chat,
     get_js_click_upload_tools,
     get_js_close_menus,
+    get_js_drop_image_on_composer,
+    get_js_file_inputs_info,
     get_js_focus_composer,
+    get_js_image_attachment_state,
     get_js_inject_image_file,
+    get_js_upload_diagnostics,
 )
-from modules.gvb_keyboard import focus_and_paste
+from modules.gvb_keyboard import focus_and_paste_with_retry
 
 
 logger = logging.getLogger(__name__)
@@ -106,6 +110,9 @@ class GeminiAutomator:
         self._capture_image = False
         self.copied_image = False
         self._keyed_json_mode = False
+        self._clipboard_attempted = False
+        self._direct_input_attempted = False
+        self._drop_event_attempted = False
         self._dom_upload_attempted = False
         self._fresh_chat_attempted = False
         self._js_error_streak = 0
@@ -332,34 +339,47 @@ class GeminiAutomator:
             return False
         return True
 
-    def _wait_for_image_loaded(self) -> bool:
-        for _ in range(12):
-            status = self._safe_evaluate_js(get_js_check_image_loaded())
+    def _wait_for_image_loaded(self, timeout: float = 6.0) -> bool:
+        """Attende che l'allegato sia visibile, con piu' segnali indipendenti.
+
+        I vecchi selettori ('.chat-image img', '[data-testid="image-attachment"]',
+        'img[src*="blob"]' globale) sono obsoleti: anche un upload riuscito
+        veniva segnalato fallito. Ora si combinano input.files + bottone
+        'Rimuovi' + img blob dentro il composer (get_js_image_attachment_state).
+        Al rilevamento si attende un consolidamento: il blob preview compare
+        subito, l'upload verso i server Gemini completa in background, e senza
+        pausa il messaggio puo' partire senza immagine (Stadio B).
+        """
+        deadline = time.time() + timeout
+        uploading_logged = False
+        while time.time() < deadline:
+            state = self._parse_json_result(self._safe_evaluate_js(get_js_image_attachment_state()))
             if self._stopped:
                 return False
-            if status == 'loaded':
-                self._log("Immagine agganciata correttamente all'input")
-                return True
-            if status == 'uploading':
+            if state and state.get('ok'):
+                self._log(f"Immagine agganciata correttamente all'input (segnali: {state.get('signals')})")
+                time.sleep(2.0)
+                return not self._stopped
+            if state and state.get('status') == 'uploading' and not uploading_logged:
+                uploading_logged = True
                 self._log("Upload immagine ancora in corso...")
-                time.sleep(0.5)
-                continue
-            time.sleep(0.3)
+            time.sleep(0.35)
         return False
 
-    def _parse_upload_result(self, upload_result) -> Dict[str, object]:
-        if isinstance(upload_result, str):
-            try:
-                parsed = json.loads(upload_result)
-                if isinstance(parsed, dict):
-                    return parsed
-            except Exception:
-                return {'raw': upload_result}
-        if isinstance(upload_result, dict):
-            return upload_result
-        return {'raw': repr(upload_result)}
-
     def _inject_image_if_needed(self) -> bool:
+        """Allega l'immagine al composer con strategie a strati.
+
+        Ordine scelto il 2026-12-20: le prime TRE non dipendono dal DOM di
+        Gemini, quindi reggono ai cambi di versione/localizzazione:
+          1. clipboard Windows + Ctrl+V reale (come farebbe un utente);
+          2. DataTransfer diretto sull'input[type=file] gia' presente nel DOM
+             (nessun click sul bottone '+': nel log del 2026-12-20 ce n'erano
+             3 gia' pronti, il vecchio codice li ignorava dietro il click);
+          3. eventi sintetici paste/drop sul composer con il File dentro;
+          4. solo in ultima istanza: click robusto sul '+' del composer
+             (toolbar-scoped, punteggiato) e poi lo stesso DataTransfer.
+        Se tutte falliscono si logga la diagnostica DOM e si fallisce.
+        """
         if not self._pending_image_path:
             return True
         phase_state = self._safe_evaluate_js(get_js_has_pending_image())
@@ -368,96 +388,147 @@ class GeminiAutomator:
         if phase_state == 'uploading':
             self._log("Upload immagine ancora in corso...")
             return False
-        # Percorso DOM (menu 'Caricamento e strumenti' -> input file ->
-        # DataTransfer): non dipende dal focus OS. Il Ctrl+V qui sotto resta
-        # come fallback: da processo in background SetForegroundWindow puo'
-        # fallire e l'immagine non entra mai (Stadio A, sonda 1: il paste
-        # globale finiva sulla finestra sbagliata).
+
+        if not self._clipboard_attempted:
+            self._clipboard_attempted = True
+            self._log("Strategia 1: copia immagine nella clipboard + Ctrl+V reale...")
+            if self._inject_image_via_clipboard():
+                return True
+            self._safe_evaluate_js(get_js_close_menus())
+
+        if not self._direct_input_attempted:
+            self._direct_input_attempted = True
+            self._log("Strategia 2: DataTransfer diretto sull'input[type=file] (senza click '+')...")
+            if self._inject_image_direct_input():
+                return True
+            self._safe_evaluate_js(get_js_close_menus())
+
+        if not self._drop_event_attempted:
+            self._drop_event_attempted = True
+            self._log("Strategia 3: eventi sintetici paste/drop sul composer...")
+            if self._inject_image_via_synthetic_events():
+                return True
+            self._safe_evaluate_js(get_js_close_menus())
+
         if not self._dom_upload_attempted:
             self._dom_upload_attempted = True
+            self._log("Strategia 4 (ultima): click sul '+' del composer + DataTransfer...")
             if self._inject_image_via_dom_menu():
                 return True
             self._safe_evaluate_js(get_js_close_menus())
-            self._log("Upload via menu non riuscito: fallback sulla sequenza Ctrl+V...")
-        composer_focus = self._safe_evaluate_js(get_js_focus_composer())
-        self._log(f"Focus composer prima del paste: {composer_focus}")
-        time.sleep(0.25)
-        self._log("Provo Ctrl+V reale sulla finestra Gemini come strategia primaria...")
-        pasted = focus_and_paste(self.window)
-        if pasted:
-            time.sleep(0.8)
-        if self._stopped:
-            return False
-        if pasted and self._wait_for_image_loaded():
-            self._log("Immagine inserita con Ctrl+V primario")
-            return True
-        self._log("Ctrl+V primario non sufficiente, rifocalizzo il composer e provo un secondo Ctrl+V reale...")
-        composer_focus = self._safe_evaluate_js(get_js_focus_composer())
-        self._log(f"Focus composer secondo tentativo: {composer_focus}")
-        time.sleep(0.25)
-        pasted = focus_and_paste(self.window)
-        if pasted:
-            time.sleep(0.8)
-        if self._stopped:
-            return False
-        if pasted and self._wait_for_image_loaded():
-            self._log("Immagine inserita con secondo Ctrl+V primario")
-            return True
-        self._log("Secondo Ctrl+V non sufficiente, provo paste JS secondario...")
-        js_pasted = self._safe_evaluate_js(get_js_paste_image())
-        if self._stopped:
-            return False
-        if js_pasted and self._wait_for_image_loaded():
-            self._log("Immagine inserita con paste JS secondario")
-            return True
-        self._log("Paste automatico non sufficiente, raccolgo diagnostica DOM e provo fallback operativo su Caricamento e strumenti...")
-        upload_result = self._safe_evaluate_js(get_js_attach_and_upload_image(self._pending_image_path))
-        if self._stopped:
-            return False
-        upload_info = self._parse_upload_result(upload_result)
-        self._log(f"Diagnostica upload fallback: {upload_info}")
-        upload_step = str(upload_info.get('step', 'unknown'))
-        if upload_step in ['file_input_ready', 'preview_already_present']:
-            if self._wait_for_image_loaded():
-                self._log("Immagine inserita con upload fallback")
-                return True
-            self._log(f"Input file trovato ma nessuna preview caricata. Stato: {upload_step}")
-        elif upload_step in ['attach_clicked_no_input', 'no_attach_no_input', 'upload_menu_clicked_no_input']:
-            self._log(f"Attach/input non disponibili per upload DOM. Stato: {upload_step}")
-            self._log(
-                "Composer diagnostic: "
-                f"found={upload_info.get('composerFound')} "
-                f"clicked={upload_info.get('composerClicked')}"
-            )
-            if upload_info.get('visibleButtonLabels'):
-                self._log(f"Bottoni visibili rilevati: {upload_info.get('visibleButtonLabels')}")
-            if upload_info.get('menuTexts'):
-                self._log(f"Voci menu rilevate: {upload_info.get('menuTexts')}")
-            if upload_info.get('createImageFound'):
-                self._log("Voce 'Crea immagine' rilevata nel menu Gemini")
+
+        diagnostics = self._safe_evaluate_js(get_js_upload_diagnostics())
+        self._log(f"Diagnostica upload (tutte le strategie fallite): {diagnostics}")
         self._image_injection_failed = True
-        self._log("Immagine non rilevata nell'input dopo doppio Ctrl+V primario, paste JS secondario e fallback Caricamento e strumenti")
+        self._log(
+            "Immagine non allegata dopo: Ctrl+V con clipboard, DataTransfer "
+            "diretto, eventi paste/drop e menu '+'. Vedi diagnostica sopra."
+        )
         return False
 
-    def _inject_image_via_dom_menu(self) -> bool:
-        """Upload immagine via menu 'Caricamento e strumenti' (percorso DOM).
+    def _read_image_b64(self) -> Optional[str]:
+        try:
+            with open(self._pending_image_path, 'rb') as fh:
+                return base64.b64encode(fh.read()).decode('ascii')
+        except Exception as exc:
+            self._log(f"Lettura immagine fallita: {exc}")
+            return None
 
-        Indipendente dal focus OS: click sul bottone, attesa del rendimento del
-        menu (~1 s, Angular), iniezione del file come `File` da base64
-        nell'input con accept="image/*,video/*", poi verifica dell'allegato
-        (img blob nel composer). Provata end-to-end dalla sonda
-        tests/gemini_upload_probe2.py e dal POC Stadio A.
+    def _inject_image_via_clipboard(self) -> bool:
+        """Strategia 1: copia l'immagine nella clipboard di Windows e la
+        incolli nel composer con Ctrl+V, come farebbe un utente.
+
+        Prima di questo fix nessuno copiava mai l'immagine in questo flusso
+        (copy_image_file_to_windows_clipboard veniva chiamata solo da
+        GvbImageUploadService): i due Ctrl+V incollavano vecchio testo o nulla.
+        """
+        copied = copy_image_file_to_windows_clipboard(self._pending_image_path)
+        self._log(f"Copia immagine nella clipboard Windows: {'ok' if copied else 'fallita'}")
+        if not copied:
+            return False
+        for tent in range(1, 3):
+            composer_focus = self._safe_evaluate_js(get_js_focus_composer())
+            self._log(f"Focus composer prima del paste (tentativo {tent}): {composer_focus}")
+            time.sleep(0.25)
+            pasted = focus_and_paste_with_retry(self.window, attempts=3, delay=0.5)
+            if self._stopped:
+                return False
+            if not pasted:
+                self._log(f"Ctrl+V tentativo {tent} non inviato: focus finestra non ottenuto")
+                continue
+            if self._wait_for_image_loaded():
+                self._log("Immagine inserita con Ctrl+V (clipboard)")
+                return True
+            self._log(f"Ctrl+V tentativo {tent}: nessun allegato rilevato")
+        return False
+
+    def _inject_image_direct_input(self) -> bool:
+        """Strategia 2: DataTransfer sull'input[type=file] gia' nel DOM.
+
+        Gli input file esistono anche senza aprire il menu '+': il vecchio
+        codice iniettava solo DOPO aver cliccato il bottone, bloccando
+        l'unica via che sapeva assegnare il file all'input.
+        """
+        b64 = self._read_image_b64()
+        if not b64:
+            return False
+        info = None
+        for _ in range(6):
+            info = self._parse_json_result(self._safe_evaluate_js(get_js_file_inputs_info()))
+            if self._stopped:
+                return False
+            if info and info.get('count'):
+                break
+            time.sleep(0.35)
+        self._log(f"Input file nel DOM: {info}")
+        if not info or not info.get('count'):
+            return False
+        inj = self._parse_json_result(self._safe_evaluate_js(
+            get_js_inject_image_file(b64, os.path.basename(self._pending_image_path))))
+        if not inj or not inj.get('ok'):
+            self._log(f"Iniezione file diretta fallita: {inj}")
+            return False
+        self._log(
+            f"File iniettato direttamente nell'input ({inj.get('size')} byte, "
+            f"accept={inj.get('accept')}): attesa allegato..."
+        )
+        return self._wait_for_image_loaded()
+
+    def _inject_image_via_synthetic_events(self) -> bool:
+        """Strategia 3: eventi sintetici paste/drop sul composer con il File.
+
+        Non dipende ne' dal bottone '+' ne' dal focus OS: l'editor riceve
+        esattamente lo stesso evento di un incollaggio/trascinamento reale.
+        """
+        b64 = self._read_image_b64()
+        if not b64:
+            return False
+        res = self._parse_json_result(self._safe_evaluate_js(
+            get_js_drop_image_on_composer(b64, os.path.basename(self._pending_image_path))))
+        self._log(f"Eventi sintetici paste/drop sul composer: {res}")
+        if self._stopped or not res or not res.get('ok'):
+            return False
+        return self._wait_for_image_loaded()
+
+    def _inject_image_via_dom_menu(self) -> bool:
+        """Strategia 4 (ultima): click sul '+' del composer + DataTransfer.
+
+        Il click e' scoped alla toolbar del composer e punteggiato per parole
+        chiave (it/en) con esclusioni dure (invia/voce): mai piu' click su
+        bottoni della sidebar (bug 2026-12-20: il selettore 'upload' a
+        sottostringa agganciava il menu della chat 'Analisi Blocco Upload').
         """
         click = self._parse_json_result(self._safe_evaluate_js(get_js_click_upload_tools()))
         if not click or not click.get('found') or not click.get('clicked'):
-            self._log(f"Menu 'Caricamento e strumenti' non trovato: {click}")
+            self._log(f"Bottone upload ('+') non trovato nella toolbar del composer: {click}")
             return False
+        self._log(
+            f"Click bottone upload: '{click.get('label')}' "
+            f"(matchedBy={click.get('matchedBy')}, score={click.get('score')})"
+        )
         time.sleep(1.0)
-        try:
-            with open(self._pending_image_path, 'rb') as fh:
-                b64 = base64.b64encode(fh.read()).decode('ascii')
-        except Exception as exc:
-            self._log(f"Lettura immagine fallita: {exc}")
+        b64 = self._read_image_b64()
+        if not b64:
             return False
         inj = self._parse_json_result(self._safe_evaluate_js(
             get_js_inject_image_file(b64, os.path.basename(self._pending_image_path))))
@@ -466,12 +537,9 @@ class GeminiAutomator:
             return False
         self._log(f"File iniettato via menu ({inj.get('size')} byte): attesa allegato...")
         if self._wait_for_image_loaded():
-            # Il blob preview compare subito (file locale): l'upload verso i
-            # server Gemini completa in background e il selettore 'uploading'
-            # e' driftato. Attesa fissa di consolidamento prima di lasciar
-            # partire l'invio, altrimenti il messaggio puo' partire senza
-            # immagine (Stadio B: risposta su pagina mai vista).
-            time.sleep(2.5)
+            # Il menu aperto dal '+' resta sovrapposto: senza chiuderlo il
+            # successivo click su Invia potrebbe finire sull'overlay.
+            self._safe_evaluate_js(get_js_close_menus())
             self._log("Immagine allegata (percorso menu upload)")
             return True
         self._log("Iniezione ok ma allegato non visibile entro il timeout")
@@ -734,6 +802,9 @@ class GeminiAutomator:
         self._stopped = False
         self._automation_started = False
         self._image_injection_failed = False
+        self._clipboard_attempted = False
+        self._direct_input_attempted = False
+        self._drop_event_attempted = False
         self._dom_upload_attempted = False
         self._fresh_chat_attempted = False
         self._pending_image_path, self._prompt_text = self._extract_image_path(full_text)

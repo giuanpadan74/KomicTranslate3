@@ -1,4 +1,5 @@
 import os
+import logging
 import requests
 import numpy as np
 import shutil
@@ -6,8 +7,10 @@ import tempfile
 from typing import Callable, Tuple
 
 from PySide6 import QtCore, QtWidgets
-from PySide6.QtCore import QCoreApplication, QThreadPool
+from PySide6.QtCore import QCoreApplication, QThreadPool, QTimer
 from PySide6.QtGui import QUndoGroup, QUndoStack, QIcon
+
+logger = logging.getLogger(__name__)
 
 from app.ui.dayu_widgets.qt import MPixmap
 from app.ui.main_window import ComicTranslateUI
@@ -22,6 +25,7 @@ from modules.utils.file_handler import FileHandler
 from modules.utils.pipeline_config import validate_settings
 from modules.utils.download import mandatory_models, set_download_callback, ensure_mandatory_models
 from pipeline.main_pipeline import ComicTranslatePipeline
+from pipeline.webtoon_utils import get_first_visible_block
 
 from app.controllers.image import ImageStateController
 from app.controllers.rect_item import RectItemController
@@ -39,6 +43,7 @@ from app.controllers.batch_gate import (
 )
 from app.controllers.manual_workflow import ManualWorkflowController
 from app.controllers.svg_controller import SvgController
+
 from modules.utils.exceptions import InsufficientCreditsException, ContentFlaggedException
 
 
@@ -217,7 +222,7 @@ class ComicTranslate(ComicTranslateUI):
         # Webtoon mode toggle
         self.webtoon_toggle.clicked.connect(self.webtoon_ctrl.toggle_webtoon_mode)
 
-        # Connect buttons from button_groups
+        # Connect buttons from button_groups (comportamento classico sempre attivo)
         self.hbutton_group.get_button_group().buttons()[0].clicked.connect(lambda: self.block_detect())
         self.hbutton_group.get_button_group().buttons()[1].clicked.connect(self.ocr)
         self.hbutton_group.get_button_group().buttons()[2].clicked.connect(self.translate_image)
@@ -314,6 +319,7 @@ class ComicTranslate(ComicTranslateUI):
         self.page_list.insert_browser.sig_files_changed.connect(self.image_ctrl.thread_insert)
         self.page_list.toggle_skip_img.connect(self.image_ctrl.handle_toggle_skip_images)
         self.page_list.translate_imgs.connect(self.batch_translate_selected)
+        self.page_list.rename_img.connect(self.image_ctrl.handle_image_rename)
 
         # New project and safety confirmations
         self.new_project_button.clicked.connect(self._on_new_project_clicked)
@@ -1128,6 +1134,16 @@ class ComicTranslate(ComicTranslateUI):
         self._begin_manual_operation(2)
         self.manual_workflow_ctrl.translate_image(single_block)
 
+    def render_manual_text(self):
+        """Render, running the missing prep steps first when necessary."""
+        prep = self._render_prep_needed()
+        if not prep:
+            self._begin_manual_operation(5)
+            self.text_ctrl.render_text()
+            return
+        self._render_chain = prep + ["render"]
+        self._run_render_chain_step()
+
     def _render_prep_needed(self) -> list[str]:
         """Which of Segment/Clean still need to run before Render."""
         paths = self.get_selected_page_paths()
@@ -1152,22 +1168,11 @@ class ComicTranslate(ComicTranslateUI):
             self._begin_manual_operation(4)
             self.manual_workflow_ctrl.inpaint_and_set()
         else:  # render
-            if (not self.image_viewer.hasPhoto()
-                    or not self.font_dropdown.currentText().strip()):
+            if not self.image_viewer.hasPhoto():
                 self.on_manual_finished()
                 return
             self._begin_manual_operation(5)
             self.text_ctrl.render_text()
-
-    def render_manual_text(self):
-        """Render, running the missing prep steps first when necessary."""
-        prep = self._render_prep_needed()
-        if not prep:
-            self._begin_manual_operation(5)
-            self.text_ctrl.render_text()
-            return
-        self._render_chain = prep + ["render"]
-        self._run_render_chain_step()
 
     def _get_visible_text_items(self):
         return self.manual_workflow_ctrl._get_visible_text_items()

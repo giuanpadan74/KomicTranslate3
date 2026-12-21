@@ -560,8 +560,14 @@ class ProjectController:
         self._run_export_plan(export_plan)
 
     def _run_export_plan(self, export_plan: list[dict]) -> None:
+        # Committi eventuali modifiche di testo in sospeso (timer 400ms)
+        # prima di catturare lo stato, così l'esportazione CBZ/ZIP/PDF le
+        # include. Poi salva lo stato della pagina corrente in image_states,
+        # da cui _build_all_pages_current_state legge tutte le pagine.
+        self.main.text_ctrl._commit_pending_text_command()
         self.main.image_ctrl.save_current_image_state()
         all_pages_current_state = self._build_all_pages_current_state()
+        self._debug_log_export_state(all_pages_current_state)
         self.main.loading.setVisible(True)
         self.main.run_threaded(
             self.save_and_make_worker,
@@ -571,6 +577,71 @@ class ProjectController:
             export_plan,
             all_pages_current_state,
         )
+
+    def _debug_log_export_state(self, all_pages_current_state: dict[str, dict]) -> None:
+        """TRACE TEMPORANEO: scrive su file cosa vede l'esportazione al momento
+        dello scatto, così si capisce se la perdita avviene nella cattura dello
+        stato o nel rendering. Non deve mai rompere l'esportazione."""
+        try:
+            import re
+            from app.ui.canvas.text_item import TextBlockItem as _TBI
+
+            def _plain(html) -> str:
+                if not isinstance(html, str):
+                    return str(html)
+                t = re.sub(r"(?is)<(script|style|head)[^>]*>.*?</\1>", " ", html)
+                t = re.sub(r"(?s)<[^>]+>", " ", t)
+                return re.sub(r"\s+", " ", t).strip()
+
+            idx = getattr(self.main, "curr_img_idx", -1)
+            cur = None
+            if 0 <= idx < len(self.main.image_files):
+                cur = self.main.image_files[idx]
+
+            # Testi sulla scena LIVE al momento dello scatto
+            live = []
+            for it in self.main.image_viewer._scene.items():
+                if isinstance(it, _TBI):
+                    try:
+                        live.append(it.toPlainText())
+                    except Exception:
+                        live.append("<err>")
+
+            lines = [
+                "",
+                "==== EXPORT (debug) ====",
+                f"curr_img_idx={idx} current_file={cur}",
+                f"LIVE scene text items ({len(live)}): {live!r}",
+                "",
+                "-- ALL PAGES (captured) --",
+            ]
+
+            # Tutte le pagine: così si individua la pagina con stato non aggiornato
+            for i, fp in enumerate(self.main.image_files):
+                vs = (all_pages_current_state.get(fp) or {}).get("viewer_state") or {}
+                items = vs.get("text_items_state") or []
+                marker = " <== CURRENT" if fp == cur else ""
+                lines.append(
+                    f"[{i}] {os.path.basename(fp)} : {len(items)} item{marker}"
+                )
+                for t in items:
+                    lines.append(f"      - {_plain(t.get('text', ''))[:160]}")
+
+            # Solo la pagina corrente, in dettaglio (confronto 1:1 con LIVE)
+            if cur is not None:
+                vs = (all_pages_current_state.get(cur) or {}).get("viewer_state") or {}
+                captured = [t.get("text", "") for t in (vs.get("text_items_state") or [])]
+                lines += [
+                    "",
+                    f"CAPTURED for current page ({len(captured)}):",
+                ]
+                for i, c in enumerate(captured):
+                    lines.append(f"  [{i}] {_plain(c)!r}")
+
+            with open(r"E:\KomicTranslate3\export_debug.log", "a", encoding="utf-8") as f:
+                f.write("\n".join(lines) + "\n")
+        except Exception:
+            pass
 
     def _prompt_for_partition(
         self,

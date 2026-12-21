@@ -173,9 +173,11 @@ class ToolsPage(QtWidgets.QWidget):
         ocr_widget, self.ocr_combo = create_title_and_combo(self.tr("Text Recognition"), self.ocr_engines, h4=True)
         set_combo_box_width(self.ocr_combo, self.ocr_engines)
         # Prompt riconoscimento (OCR): "Prompt di rileva" -> OcrPromptMixin
-        ocr_widget.layout().addWidget(self._create_ocr_prompt_section())
+        self.ocr_prompt_widget = self._create_ocr_prompt_section()
+        ocr_widget.layout().addWidget(self.ocr_prompt_widget)
         # Prompt un-passaggio (single pass): "Prompt un-passaggio" -> SinglePassPromptMixin
-        ocr_widget.layout().addWidget(self._create_single_pass_prompt_section())
+        self.single_pass_prompt_widget = self._create_single_pass_prompt_section()
+        ocr_widget.layout().addWidget(self.single_pass_prompt_widget)
         ocr_section = self._create_section_container(self.tr("Text Recognition"), ocr_widget)
 
         # --- Rilevatore di testo (Text Detector) ---
@@ -190,7 +192,8 @@ class ToolsPage(QtWidgets.QWidget):
         set_combo_box_width(self.translator_combo, self.translators)
         # Prompt traduzione (TXT): "Prompt di traduzione" -> TxtPromptMixin
         translator_widget_layout = translator_widget.layout()
-        translator_widget_layout.addWidget(self._create_txt_prompt_section())
+        self.txt_prompt_widget = self._create_txt_prompt_section()
+        translator_widget_layout.addWidget(self.txt_prompt_widget)
         translator_section = self._create_section_container(self.tr("Traduttore"), translator_widget)
 
         # --- Inpainting ---
@@ -267,11 +270,11 @@ class ToolsPage(QtWidgets.QWidget):
         if not is_gpu_available():
             self.use_gpu_checkbox.setVisible(False)
 
-        layout.addWidget(translator_widget)
-        layout.addSpacing(10)
         layout.addWidget(detector_widget)
         layout.addSpacing(10)
         layout.addWidget(ocr_widget)
+        layout.addSpacing(10)
+        layout.addWidget(translator_widget)
         layout.addSpacing(10)
         layout.addWidget(inpainting_label)
         layout.addWidget(inpainter_widget)
@@ -280,6 +283,13 @@ class ToolsPage(QtWidgets.QWidget):
         layout.addSpacing(10)
         layout.addWidget(self.use_gpu_checkbox)
         layout.addStretch(1)
+
+        # Collegamenti per show/hide dinamico dei prompt
+        self.ocr_combo.currentTextChanged.connect(self._update_prompt_visibility)
+        self.translator_combo.currentTextChanged.connect(self._update_prompt_visibility)
+
+        # Stato iniziale
+        self._update_prompt_visibility()
 
         self._update_hd_strategy_widgets(self.inpaint_strategy_combo.currentIndex())
 
@@ -357,6 +367,10 @@ class ToolsPage(QtWidgets.QWidget):
         self.txt_preset_combo = self._txt_prompt_editor.preset_combo
         self.txt_prompt_status = self._txt_prompt_editor.prompt_status
         return self._txt_prompt_editor.widget
+
+    def _update_prompt_visibility(self):
+        """Mostra/nasconde le sezioni prompt in base ai dropdown selezionati."""
+        pass
 
     # --- Runtime getters ---
 

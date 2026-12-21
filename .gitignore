@@ -31,3 +31,6 @@ build_exe/
 Backups/
 avvia.exe
 KomicTranslate3_*.spec
+
+# Log di sessione (logs/session.log viene riscritto a ogni avvio)
+logs/

@@ -103,7 +103,7 @@ An alternative collage (`modules/ocr/collage.py`) crops each bubble and lays it 
 * **JSON repair** (`gemini_translation_payload.py`, `translator_utils.py`): code fences, unquoted `block_N` keys, truncated JSON, unescaped quotes, 0-based vs 1-based keys and enclosing quotes (`«…»`, `“…”`) are all recovered; a regex last resort salvages individual blocks.
 * **Self-healing browser loop**: on repeated JS failures the page reloads and state resets; dynamic timeout `600s + 30s × (blocks−1)` (max 40 min); stop/copy/consent selectors are handled, plus a fresh-chat click to avoid stale context.
 * **Cross-thread crash fix**: pywebview calls are marshalled onto the Qt main thread (`modules/utils/main_thread.py`), fixing "Translate All" crashes after Gemini JSON.
-* Image attachment tries, in order: DOM upload menu → Windows Ctrl+V → JS paste → diagnostic fallback, with explicit failure instead of silent misbehaviour.
+* Image attachment tries, in order: **Windows clipboard + real Ctrl+V** (with foreground-focus verification) → **direct DataTransfer** into the `input[type=file]` already in the DOM (no "+" click) → **synthetic paste/drop events** on the composer → as a last resort the "+" click, searched only inside the composer toolbar and keyword-scored (survives Gemini label/language changes). Attachment is verified with several independent signals, with explicit DOM diagnostics on failure.
 
 ### 🎛️ Prompt editors (Settings)
 Four editable prompts, each with presets and **Carica / Salva con nome / Salva / Elimina** (`config/prompts.json`):

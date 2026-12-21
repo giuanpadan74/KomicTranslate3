@@ -103,7 +103,7 @@ Un collage alternativo (`modules/ocr/collage.py`) ritaglia ogni nuvola e la disp
 * **Riparazione JSON** (`gemini_translation_payload.py`, `translator_utils.py`): vengono recuperati code fence, chiavi `block_N` non quotate, JSON troncato, virgolette non escape, chiavi 0-based vs 1-based e virgolette avvolgenti (`«…»`, `“…”`); come ultima risorsa un regex salva i singoli blocchi.
 * **Loop browser autoriparante**: dopo ripetuti errori JS la pagina si ricarica e lo stato si azzera; timeout dinamico `600s + 30s × (blocchi−1)` (max 40 min); gestione dei pulsanti stop/copia/consenso e clic "nuova chat" per evitare contesto stale.
 * **Fix del crash cross-thread**: le chiamate pywebview vengono indirizzate al thread principale Qt (`modules/utils/main_thread.py`), risolvendo i crash di "Traduci tutto" dopo la ricezione del JSON da Gemini.
-* L'allegato immagine prova in ordine: menu di upload DOM → Ctrl+V di Windows → incolla JS → fallback diagnostico, con fallimento esplicito invece di comportamenti silenziosi.
+* L'allegato immagine prova in ordine: **clipboard di Windows + Ctrl+V reale** (con verifica del focus della finestra) → **DataTransfer diretto** sull'`input[type=file]` già presente nel DOM (senza cliccare "+") → **eventi sintetici paste/drop** sul composer → come ultima riserva il click sul "+" del composer, cercato solo dentro la sua toolbar e con punteggio per parole chiave (resiste ai cambi di etichetta/lingua di Gemini). Verifica dell'allegato con più segnali indipendenti e diagnostica DOM esplicita al fallimento.
 
 ### 🎛️ Editor di prompt (Impostazioni)
 Quattro prompt modificabili, ciascuno con preset e pulsanti **Carica / Salva con nome / Salva / Elimina** (`config/prompts.json`):

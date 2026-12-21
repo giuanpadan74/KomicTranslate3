@@ -425,6 +425,7 @@ class ImageStateController:
                 page.viewer_state,
                 [],
                 [],
+                [],
                 False,
             )
 
@@ -477,6 +478,7 @@ class ImageStateController:
                     self.main.image_states[file_path] = self._build_image_state(
                         file_path,
                         {},
+                        [],
                         [],
                         [],
                         skip_status,
@@ -998,6 +1000,117 @@ class ImageStateController:
             command.redo()
             self.main.mark_project_dirty()
 
+    def handle_image_rename(self, old_path: str):
+        """Rename the image at old_path: physical file + all in-project references.
+
+        The operation marks the project dirty so the new path is persisted in
+        the .ctpr on the next save.
+        """
+        if not old_path or old_path not in self.main.image_files:
+            return
+
+        old_name = os.path.basename(old_path)
+        old_dir = os.path.dirname(old_path)
+        _stem, ext = os.path.splitext(old_name)
+
+        new_name, ok = QtWidgets.QInputDialog.getText(
+            self.main,
+            self.main.tr("Rename Image"),
+            self.main.tr("New file name:"),
+            QtWidgets.QLineEdit.EchoMode.Normal,
+            old_name,
+        )
+        if not ok or not new_name or new_name == old_name:
+            return
+
+        # Preserve the original extension if the user did not type one.
+        new_stem, new_ext = os.path.splitext(new_name)
+        if not new_ext:
+            new_name = new_stem + ext
+
+        new_path = os.path.join(old_dir, new_name)
+
+        if os.path.normpath(new_path) == os.path.normpath(old_path):
+            return
+
+        if os.path.exists(new_path):
+            QtWidgets.QMessageBox.warning(
+                self.main,
+                self.main.tr("Rename Image"),
+                self.main.tr(
+                    "A file with this name already exists.\n\n{path}"
+                ).format(path=new_path),
+            )
+            return
+
+        # Save current page state before touching the file.
+        self.save_current_image_state()
+
+        # Rename the physical file on disk.
+        try:
+            os.rename(old_path, new_path)
+        except OSError as exc:
+            self.main.default_error_handler(
+                (
+                    type(exc),
+                    exc,
+                    self.main.tr(
+                        "Could not rename image.\n\n{old}\n\n{error}"
+                    ).format(old=old_path, error=str(exc)),
+                )
+            )
+            return
+
+        # Preserve position in the ordered image list (index unchanged).
+        idx = self.main.image_files.index(old_path)
+        self.main.image_files[idx] = new_path
+
+        # Move every per-path dictionary to the new key.
+        for attr in (
+            "image_data",
+            "image_history",
+            "in_memory_history",
+            "current_history_index",
+            "image_states",
+            "image_patches",
+            "in_memory_patches",
+        ):
+            mapping = getattr(self.main, attr, {})
+            if old_path in mapping:
+                mapping[new_path] = mapping.pop(old_path)
+
+        # Move the undo stack associated with this page.
+        if old_path in self.main.undo_stacks:
+            stack = self.main.undo_stacks.pop(old_path)
+            self.main.undo_stacks[new_path] = stack
+
+        # Update path-containing lists/sets.
+        for attr in ("displayed_images", "loaded_images"):
+            container = getattr(self.main, attr, None)
+            if container is None:
+                continue
+            if isinstance(container, set):
+                if old_path in container:
+                    container.discard(old_path)
+                    container.add(new_path)
+            else:
+                for i, p in enumerate(container):
+                    if p == old_path:
+                        container[i] = new_path
+
+        # Update the page list item (text + UserRole path).
+        page_list = self.main.page_list
+        for i in range(page_list.count()):
+            it = page_list.item(i)
+            if it is not None and it.data(QtCore.Qt.ItemDataRole.UserRole) == old_path:
+                it.setText(new_name)
+                it.setData(QtCore.Qt.ItemDataRole.UserRole, new_path)
+                break
+
+        # If this was the current page, keep the same index (path only changed).
+        self.main.page_list.viewport().update()
+        self.main.mark_project_dirty()
+
     def display_image_from_loaded(self, rgb_image, index: int, switch_page: bool = True):
         file_path = self.main.image_files[index]
         self.main.image_data[file_path] = rgb_image
@@ -1155,9 +1268,19 @@ class ImageStateController:
         )
 
     def save_current_image_state(self):
-        if self.main.curr_img_idx >= 0:
-            current_file = self.main.image_files[self.main.curr_img_idx]
-            self.save_image_state(current_file)
+        # curr_img_idx può risultare fuori intervallo (workspace in caricamento,
+        # image_files svuotato o riordinato): senza il controllo superiore
+        # image_files[idx] solleva IndexError e l'intero slot chiamante
+        # (es. update_text_block_from_edit) viene interrotto a metà.
+        idx = getattr(self.main, "curr_img_idx", -1)
+        files = getattr(self.main, "image_files", None) or []
+        if not (0 <= idx < len(files)):
+            print(
+                f"[save_current_image_state] skip: curr_img_idx={idx!r} "
+                f"len(image_files)={len(files)}"
+            )
+            return
+        self.save_image_state(files[idx])
 
     def load_image_state(self, file_path: str):
         rgb_image = self.main.image_data[file_path]
